@@ -1,0 +1,125 @@
+# =============================================================================
+# Food Delivery Platform — Backing Services (Phase 1: Infrastructure & DevOps)
+# =============================================================================
+# Brings up the stateful backing services every microservice depends on:
+#   - restaurant-db   PostgreSQL  -> Restaurant / Menu / MenuItem
+#   - order-db        PostgreSQL  -> Order / OrderItem
+#   - cart-redis      Redis       -> in-memory cart (giỏ hàng)
+#   - message-broker  RabbitMQ    -> async event backbone (CartCheckout, OrderCreated...)
+#
+# NETWORKING: all services join the `food-delivery-net` bridge network. Docker's
+# embedded DNS resolves each SERVICE NAME (e.g. `restaurant-db`) to that
+# container's dynamic IP. From inside a container you therefore connect using the
+# SERVICE NAME as hostname — NEVER `localhost` (localhost = the container itself).
+# See CONTEXT.md > "Connection rules" for the host-vs-container distinction.
+#
+# Note: the obsolete top-level `version:` key is intentionally omitted — Docker
+# Compose v2 ignores it and emits a warning. The schema below is fully v2-native.
+# =============================================================================
+
+services:
+  # ---------------------------------------------------------------------------
+  # restaurant-db — PostgreSQL for the Restaurant bounded context
+  # ---------------------------------------------------------------------------
+  restaurant-db:
+    image: postgres:15-alpine
+    container_name: restaurant-db-container
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: food_delivery_user
+      POSTGRES_PASSWORD: SecurePassword123
+      POSTGRES_DB: restaurant_db
+    ports:
+      - "5431:5432" # host:container — host 5431 so it does not clash with order-db
+    volumes:
+      - restaurant_data:/var/lib/postgresql/data
+    networks:
+      - food-delivery-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U food_delivery_user -d restaurant_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ---------------------------------------------------------------------------
+  # order-db — PostgreSQL for the Order bounded context
+  # ---------------------------------------------------------------------------
+  order-db:
+    image: postgres:15-alpine
+    container_name: order-db-container
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: food_delivery_user
+      POSTGRES_PASSWORD: SecurePassword123
+      POSTGRES_DB: order_db
+    ports:
+      - "5532:5432" # host:container — host 5532 (5432 was taken by another local stack)
+    volumes:
+      - order_data:/var/lib/postgresql/data
+    networks:
+      - food-delivery-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U food_delivery_user -d order_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ---------------------------------------------------------------------------
+  # cart-redis — Redis for the temporary cart (giỏ hàng)
+  # ---------------------------------------------------------------------------
+  cart-redis:
+    image: redis:7-alpine
+    container_name: cart-redis-container
+    restart: unless-stopped
+    ports:
+      - "6380:6379" # host:container — host 6380 (6379 was taken by another local stack)
+    volumes:
+      - redis_data:/data
+    networks:
+      - food-delivery-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ---------------------------------------------------------------------------
+  # message-broker — RabbitMQ (with management UI) for async events
+  # ---------------------------------------------------------------------------
+  message-broker:
+    image: rabbitmq:3-management-alpine
+    container_name: rabbitmq-container
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    ports:
+      - "5673:5672"   # AMQP — host 5673 (5672 was taken by another local stack)
+      - "15673:15672" # Management UI -> http://localhost:15673 (guest / guest)
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    networks:
+      - food-delivery-net
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "check_running"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+# -----------------------------------------------------------------------------
+# Shared virtual network. `driver: bridge` gives us Docker's embedded DNS so
+# containers can reach each other by service name.
+# -----------------------------------------------------------------------------
+networks:
+  food-delivery-net:
+    driver: bridge
+
+# -----------------------------------------------------------------------------
+# Named volumes keep data alive across `docker compose down` / restarts.
+# Use `docker compose down -v` (pnpm docker:reset) to wipe them.
+# -----------------------------------------------------------------------------
+volumes:
+  restaurant_data:
+  order_data:
+  redis_data:
+  rabbitmq_data:

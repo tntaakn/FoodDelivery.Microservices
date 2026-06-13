@@ -22,3 +22,26 @@ lerna-debug.log*
 # temp directory
 .temp
 .tmp
+
+# ----------------------------------------------------------------------------
+# Monorepo / Turborepo (patterns below match every workspace, not just root)
+# ----------------------------------------------------------------------------
+node_modules/
+dist/
+build/
+.turbo/
+*.tsbuildinfo
+coverage/
+
+# Per-service env files live in apps/*/.env — already covered by `.env` above,
+# but keep the committed templates tracked:
+!.env.example
+!**/.env.example
+
+# Prisma generated client (if emitted outside node_modules)
+**/generated/
+
+# ----------------------------------------------------------------------------
+# Session context — local working notes, intentionally NOT committed
+# ----------------------------------------------------------------------------
+CONTEXT.md

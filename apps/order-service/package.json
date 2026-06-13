@@ -1,0 +1,13 @@
+{
+  "name": "@food-delivery/order-service",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Order bounded context — Order / OrderItem; consumes CartCheckoutEvent (DDD + CQRS + VSA).",
+  "scripts": {
+    "dev": "echo \"[order-service] dev server is wired up in a later phase (nest start --watch)\"",
+    "build": "echo \"[order-service] build is wired up in a later phase (nest build)\"",
+    "lint": "echo \"[order-service] lint is wired up in a later phase\"",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev"
+  }
+}

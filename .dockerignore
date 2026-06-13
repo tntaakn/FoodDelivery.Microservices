@@ -1,0 +1,23 @@
+# Keep build context small & avoid leaking local state into images
+**/node_modules
+**/dist
+**/build
+**/.turbo
+**/coverage
+**/*.log
+
+# Local env files must NOT be baked into images (inject at runtime instead)
+**/.env
+**/.env.*
+!**/.env.example
+
+# VCS & editor noise
+.git
+.gitignore
+**/.vscode
+**/.idea
+
+# Docs / infra that images don't need
+CONTEXT.md
+README.md
+docker-compose.yml

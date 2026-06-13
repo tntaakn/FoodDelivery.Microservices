@@ -1,0 +1,13 @@
+{
+  "name": "@food-delivery/restaurant-service",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Restaurant bounded context — Restaurant / Menu / MenuItem (DDD + CQRS + VSA).",
+  "scripts": {
+    "dev": "echo \"[restaurant-service] dev server is wired up in a later phase (nest start --watch)\"",
+    "build": "echo \"[restaurant-service] build is wired up in a later phase (nest build)\"",
+    "lint": "echo \"[restaurant-service] lint is wired up in a later phase\"",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate dev"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "@food-delivery/cart-service",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cart context — Redis-backed cart with checkout emitting CartCheckoutEvent (VSA).",
+  "scripts": {
+    "dev": "echo \"[cart-service] dev server is wired up in a later phase (nest start --watch)\"",
+    "build": "echo \"[cart-service] build is wired up in a later phase (nest build)\"",
+    "lint": "echo \"[cart-service] lint is wired up in a later phase\""
+  }
+}

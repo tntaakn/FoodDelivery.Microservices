@@ -1,0 +1,14 @@
+{
+  "name": "@food-delivery/shared-events",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Contracts for async events crossing service boundaries (RabbitMQ).",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@food-delivery/shared-types": "workspace:*"
+  }
+}

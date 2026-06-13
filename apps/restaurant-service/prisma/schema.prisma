@@ -1,0 +1,46 @@
+// Restaurant bounded context — starter schema.
+// Models reflect the domain entities (Restaurant, Menu, MenuItem); refine them
+// in the application phase as the DDD aggregates take shape.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Restaurant {
+  id        String   @id @default(uuid())
+  name      String
+  address   String?
+  phone     String?
+  isActive  Boolean  @default(true)
+  menus     Menu[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Menu {
+  id           String     @id @default(uuid())
+  name         String
+  restaurant   Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  restaurantId String
+  items        MenuItem[]
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+}
+
+model MenuItem {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  // Price stored in minor units (e.g. VND) to avoid floating-point money bugs.
+  priceMinor  Int
+  isAvailable Boolean  @default(true)
+  menu        Menu     @relation(fields: [menuId], references: [id], onDelete: Cascade)
+  menuId      String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}

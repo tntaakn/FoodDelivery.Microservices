@@ -1,0 +1,45 @@
+// Order bounded context — starter schema.
+// Models reflect the domain entities (Order, OrderItem); refine them in the
+// application phase as the DDD aggregate + state machine take shape.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum OrderStatus {
+  PENDING    // created from CartCheckoutEvent, awaiting restaurant acceptance
+  COOKING    // đang nấu
+  DELIVERING // đang giao
+  COMPLETED
+  CANCELLED
+}
+
+model Order {
+  id           String      @id @default(uuid())
+  customerId   String
+  restaurantId String
+  status       OrderStatus @default(PENDING)
+  // Total stored in minor units (e.g. VND) to avoid floating-point money bugs.
+  totalMinor   Int
+  items        OrderItem[]
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  @@index([customerId])
+  @@index([status])
+}
+
+model OrderItem {
+  id         String   @id @default(uuid())
+  order      Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  orderId    String
+  menuItemId String
+  name       String
+  unitMinor  Int
+  quantity   Int
+}

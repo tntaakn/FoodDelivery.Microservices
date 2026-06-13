@@ -1,0 +1,11 @@
+{
+  "name": "@food-delivery/api-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "description": "API Gateway — JWT verification & routing to downstream services.",
+  "scripts": {
+    "dev": "echo \"[api-gateway] dev server is wired up in a later phase (nest start --watch)\"",
+    "build": "echo \"[api-gateway] build is wired up in a later phase (nest build)\"",
+    "lint": "echo \"[api-gateway] lint is wired up in a later phase\""
+  }
+}
