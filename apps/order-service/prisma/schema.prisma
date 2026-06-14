@@ -1,6 +1,7 @@
-// Order bounded context — starter schema.
-// Models reflect the domain entities (Order, OrderItem); refine them in the
-// application phase as the DDD aggregate + state machine take shape.
+// Order bounded context — Prisma schema.
+// Models reflect the domain aggregate (Order + OrderItem) plus the idempotency
+// ledger (ProcessedEvent) that makes the CartCheckoutEvent consumer safe against
+// RabbitMQ redeliveries (see CONTEXT.md "Giai đoạn 5").
 
 generator client {
   provider = "prisma-client-js"
@@ -21,10 +22,16 @@ enum OrderStatus {
 
 model Order {
   id           String      @id @default(uuid())
+  // The originating cart. UNIQUE = the BUSINESS idempotency key: a second publish
+  // for the same cart (even with a fresh eventId) collides here, so one cart can
+  // only ever create one order. See @food-delivery/shared-events.
+  cartId       String      @unique
   customerId   String
   restaurantId String
+  // Where the order is delivered (carried on the CartCheckoutEvent).
+  deliveryAddress String
   status       OrderStatus @default(PENDING)
-  // Total stored in minor units (e.g. VND) to avoid floating-point money bugs.
+  // Total stored in minor units (integer VND) to avoid floating-point money bugs.
   totalMinor   Int
   items        OrderItem[]
   createdAt    DateTime    @default(now())
@@ -42,4 +49,17 @@ model OrderItem {
   name       String
   unitMinor  Int
   quantity   Int
+
+  @@index([orderId])
+}
+
+// IDEMPOTENCY LEDGER (Bước 5.3.1) — one row per RabbitMQ event already handled.
+// The consumer writes this row in the SAME transaction as the Order, so a broker
+// redelivery of the same `eventId` collides on the primary key and the whole
+// transaction rolls back → no duplicate order. Doubles as an audit/traceability
+// log of which events the service has consumed.
+model ProcessedEvent {
+  eventId     String   @id // the CartCheckoutEvent.eventId (UUID), unique per emission
+  eventName   String
+  processedAt DateTime @default(now())
 }
