@@ -1,0 +1,71 @@
+import { randomUUID } from 'node:crypto';
+import { Logger } from '@nestjs/common';
+import { CommandHandler, type ICommandHandler } from '@nestjs/cqrs';
+import { EVENT_PATTERNS } from '@food-delivery/shared-events';
+import { Order } from '../../../domain/order/order.entity';
+import { OrderRepository } from '../../../domain/order/order.repository';
+import { ProcessCheckoutCommand } from './process-checkout.command';
+
+/**
+ * Heart of Giai đoạn 5 — the idempotent consumer of CartCheckoutEvent.
+ *
+ * Two layers of dedup, so a RabbitMQ redelivery can NEVER create a 2nd order:
+ *  1. Fast path: skip if the eventId is already in the ProcessedEvent ledger.
+ *  2. Race-proof path: `createForEvent` writes the order AND the ledger row in
+ *     one DB transaction; a concurrent duplicate collides on a unique constraint
+ *     (eventId PK or cartId UNIQUE) and rolls back rather than double-inserting.
+ *
+ * Validation lives in the Order domain (`createFromCheckout`): a malformed event
+ * throws a DomainError, which the consuming controller treats as a poison message
+ * (it can never succeed, so it's dropped — not requeued forever).
+ */
+@CommandHandler(ProcessCheckoutCommand)
+export class ProcessCheckoutHandler
+  implements ICommandHandler<ProcessCheckoutCommand, void>
+{
+  private readonly logger = new Logger(ProcessCheckoutHandler.name);
+
+  constructor(private readonly orders: OrderRepository) {}
+
+  async execute(command: ProcessCheckoutCommand): Promise<void> {
+    const { event } = command;
+
+    // (1) Fast path — already processed? Skip without opening a transaction.
+    if (await this.orders.hasProcessedEvent(event.eventId)) {
+      this.logger.warn(
+        `Bỏ qua sự kiện đã xử lý (eventId=${event.eventId}, cartId=${event.cartId}).`,
+      );
+      return;
+    }
+
+    // Build the order — domain enforces every invariant (non-empty lines, money,
+    // total = sum of lines). A violation throws a DomainError ⇒ poison message.
+    const order = Order.createFromCheckout({
+      id: randomUUID(),
+      cartId: event.cartId,
+      customerId: event.customerId,
+      restaurantId: event.restaurantId,
+      deliveryAddress: event.deliveryAddress,
+      items: event.items,
+      expectedTotalMinor: event.totalMinor,
+    });
+
+    // (2) Atomic create-order + mark-processed. P2002 on a concurrent duplicate
+    // is swallowed inside the repo and reported as created:false.
+    const { created } = await this.orders.createForEvent(order, {
+      eventId: event.eventId,
+      eventName: EVENT_PATTERNS.CART_CHECKOUT,
+    });
+
+    if (created) {
+      this.logger.log(
+        `Đã tạo đơn ${order.id} từ cart ${event.cartId} cho khách ${event.customerId} ` +
+          `(${order.items.length} món, tổng ${order.totalMinor} VND).`,
+      );
+    } else {
+      this.logger.warn(
+        `Phát hiện trùng ở tầng DB (eventId=${event.eventId}, cartId=${event.cartId}) — bỏ qua, không tạo đơn mới.`,
+      );
+    }
+  }
+}
