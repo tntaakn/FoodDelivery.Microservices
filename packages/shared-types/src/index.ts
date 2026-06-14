@@ -16,7 +16,11 @@ export enum OrderStatus {
 export interface LineItem {
   menuItemId: string;
   name: string;
-  /** Unit price in minor units (e.g. VND) to avoid floating-point money bugs. */
+  /**
+   * Unit price as an integer in VND (the platform's single currency). Stored as
+   * an int to avoid floating-point money bugs; VND has no sub-unit, so this is
+   * whole VND. See the "Money" convention in `@food-delivery/shared-events`.
+   */
   unitMinor: number;
   quantity: number;
 }
