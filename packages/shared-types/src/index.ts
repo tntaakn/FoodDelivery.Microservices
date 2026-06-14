@@ -3,14 +3,25 @@
  * Keep this package framework-agnostic (no NestJS / Prisma imports).
  */
 
-/** Order lifecycle, mirrored by the order-service Prisma enum. */
-export enum OrderStatus {
-  PENDING = 'PENDING',
-  COOKING = 'COOKING',
-  DELIVERING = 'DELIVERING',
-  COMPLETED = 'COMPLETED',
-  CANCELLED = 'CANCELLED',
-}
+/**
+ * Order lifecycle, mirrored by the order-service Prisma enum.
+ *
+ * Declared as a `const` object + union type rather than a TS `enum` on purpose:
+ * these shared packages are consumed as raw `.ts` SOURCE (see package.json
+ * `exports` → `src/index.ts`), and a runtime consumer loads them through Node's
+ * type-stripping loader, which rejects `enum` (it needs code generation). A
+ * `const` object is plain JS after stripping, yet still gives callers both a
+ * value (`OrderStatus.PENDING`) and a type (`status: OrderStatus`) under one name.
+ */
+export const OrderStatus = {
+  PENDING: 'PENDING',
+  COOKING: 'COOKING',
+  DELIVERING: 'DELIVERING',
+  COMPLETED: 'COMPLETED',
+  CANCELLED: 'CANCELLED',
+} as const;
+
+export type OrderStatus = (typeof OrderStatus)[keyof typeof OrderStatus];
 
 /** A line item shared between cart checkout and order creation. */
 export interface LineItem {
