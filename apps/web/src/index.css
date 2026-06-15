@@ -1,0 +1,86 @@
+@import 'tailwindcss';
+
+/*
+ * FoodFlow design system — minimalist, light, food-vibe.
+ * Built on Tailwind v4. We mostly use the default palette (orange = brand,
+ * emerald = restaurant, sky = shipper, slate = neutral) plus a few semantic
+ * tokens and animations used by the service-interaction visualizer.
+ */
+@theme {
+  --color-brand-50: #fff7ed;
+  --color-brand-100: #ffedd5;
+  --color-brand-200: #fed7aa;
+  --color-brand-300: #fdba74;
+  --color-brand-400: #fb923c;
+  --color-brand-500: #f97316;
+  --color-brand-600: #ea580c;
+  --color-brand-700: #c2410c;
+
+  --font-sans:
+    'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue',
+    Arial, 'Apple Color Emoji', 'Segoe UI Emoji', sans-serif;
+
+  --animate-flash: flash 1.1s ease-out;
+  --animate-slide-in: slide-in 0.25s ease-out;
+  --animate-pulse-ring: pulse-ring 1.6s ease-out infinite;
+}
+
+@keyframes flash {
+  0% {
+    background-color: var(--color-amber-100);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes slide-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgb(249 115 22 / 0.45);
+  }
+  70% {
+    box-shadow: 0 0 0 8px rgb(249 115 22 / 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgb(249 115 22 / 0);
+  }
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  background-color: var(--color-slate-50);
+  color: var(--color-slate-800);
+}
+
+/* Slim, unobtrusive scrollbars for the panels. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-slate-300) transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-thumb {
+  background-color: var(--color-slate-300);
+  border-radius: 9999px;
+}
