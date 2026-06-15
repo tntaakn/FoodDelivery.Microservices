@@ -1,0 +1,45 @@
+import {
+  Bike,
+  ClipboardList,
+  Compass,
+  ListOrdered,
+  type LucideIcon,
+  Network,
+  PackageCheck,
+  Receipt,
+  ShoppingCart,
+  UtensilsCrossed,
+} from 'lucide-react';
+import type { Role } from './types';
+
+export interface NavItem {
+  label: string;
+  to: string;
+  icon: LucideIcon;
+  /** Exact match (for index routes). */
+  end?: boolean;
+}
+
+/**
+ * Canonical route paths per role. This is the integration contract: feature
+ * screens live at exactly these paths and the sidebar links here.
+ */
+export const NAV: Record<Role, NavItem[]> = {
+  customer: [
+    { label: 'Khám phá', to: '/customer', icon: Compass, end: true },
+    { label: 'Giỏ hàng', to: '/customer/cart', icon: ShoppingCart },
+    { label: 'Đơn của tôi', to: '/customer/orders', icon: Receipt },
+  ],
+  restaurant: [
+    { label: 'Tổng quan', to: '/restaurant', icon: ClipboardList, end: true },
+    { label: 'Thực đơn', to: '/restaurant/menu', icon: UtensilsCrossed },
+    { label: 'Đơn đến', to: '/restaurant/orders', icon: ListOrdered },
+  ],
+  shipper: [
+    { label: 'Đơn khả dụng', to: '/shipper', icon: PackageCheck, end: true },
+    { label: 'Đang giao', to: '/shipper/active', icon: Bike },
+  ],
+};
+
+/** Shared link available to every role. */
+export const SYSTEM_NAV: NavItem = { label: 'Hệ thống', to: '/system', icon: Network };

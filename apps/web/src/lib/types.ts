@@ -1,0 +1,179 @@
+/**
+ * Type surface for the demo UI.
+ *
+ * The READ/WRITE contract types below mirror the real backend EXACTLY (see each
+ * service's handlers/DTOs) so "Live" mode (real api-gateway) and "Demo" mode
+ * (in-browser mock) are interchangeable. The "extended" types at the bottom are
+ * demo-only concepts the backend does not implement yet (shipper, reviews,
+ * cross-role order views) — they power the unbuilt features.
+ */
+
+/* ───────────────────────── Order lifecycle (shared-types) ───────────────── */
+
+export const OrderStatus = {
+  PENDING: 'PENDING',
+  COOKING: 'COOKING',
+  DELIVERING: 'DELIVERING',
+  COMPLETED: 'COMPLETED',
+  CANCELLED: 'CANCELLED',
+} as const;
+export type OrderStatus = (typeof OrderStatus)[keyof typeof OrderStatus];
+
+/* ───────────────────────── restaurant-service ──────────────────────────── */
+
+/** GET /api/v1/restaurants */
+export interface RestaurantListItem {
+  id: string;
+  name: string;
+  address: string | null;
+  phone: string | null;
+  isActive: boolean;
+}
+
+/** GET /api/v1/restaurants/:rid/menus → MenuView[] */
+export interface MenuView {
+  id: string;
+  name: string;
+  items: MenuItemView[];
+}
+
+export interface MenuItemView {
+  id: string;
+  name: string;
+  description: string | null;
+  priceMinor: number;
+  isAvailable: boolean;
+}
+
+export interface CreateRestaurantDto {
+  name: string;
+  address?: string;
+  phone?: string;
+}
+export interface CreateMenuDto {
+  name: string;
+}
+export interface CreateMenuItemDto {
+  name: string;
+  description?: string;
+  priceMinor: number;
+  isAvailable?: boolean;
+}
+
+/* ───────────────────────── cart-service ────────────────────────────────── */
+
+/** A line shared between cart checkout and order creation (shared-types). */
+export interface LineItem {
+  menuItemId: string;
+  name: string;
+  unitMinor: number;
+  quantity: number;
+}
+
+export interface CartItemView {
+  menuItemId: string;
+  name: string;
+  unitMinor: number;
+  quantity: number;
+  lineTotalMinor: number;
+}
+
+/** GET /api/v1/cart (and returned by the mutating cart commands). */
+export interface CartView {
+  restaurantId: string | null;
+  items: CartItemView[];
+  totalMinor: number;
+}
+
+export interface AddItemToCartDto {
+  restaurantId: string;
+  menuItemId: string;
+  quantity: number;
+}
+export interface CheckoutCartDto {
+  deliveryAddress: string;
+}
+
+/* ───────────────────────── order-service ───────────────────────────────── */
+
+/** GET /api/v1/orders (caller-scoped). */
+export interface OrderSummaryView {
+  id: string;
+  restaurantId: string;
+  status: OrderStatus;
+  totalMinor: number;
+  deliveryAddress: string;
+  itemCount: number;
+  createdAt: string;
+}
+
+export interface OrderItemView {
+  menuItemId: string;
+  name: string;
+  unitMinor: number;
+  quantity: number;
+}
+
+/** GET /api/v1/orders/:id (owner-scoped). */
+export interface OrderDetailView {
+  id: string;
+  cartId: string;
+  restaurantId: string;
+  status: OrderStatus;
+  totalMinor: number;
+  deliveryAddress: string;
+  items: OrderItemView[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface UpdateStatusDto {
+  status: OrderStatus;
+}
+
+/* ───────────────────────── Demo-only extended types ────────────────────── */
+
+export type Role = 'customer' | 'restaurant' | 'shipper';
+
+/** The signed-in identity. `sub` becomes the JWT `sub` / `x-user-id`. */
+export interface AuthUser {
+  sub: string;
+  name: string;
+  email?: string;
+  roles: Role[];
+}
+
+/** Data origin for a given operation. */
+export type DataSourceMode = 'live' | 'mock';
+
+/**
+ * A cross-role order view enriched with names + delivery assignment. The real
+ * backend has NO endpoint to list orders by restaurant or globally (GET /orders
+ * is customer-scoped), so restaurant/shipper boards are powered by this shape
+ * from the simulated session ledger.
+ */
+export interface AdminOrderView extends OrderDetailView {
+  customerId: string;
+  customerName: string;
+  restaurantName: string;
+  assignedShipperId: string | null;
+  assignedShipperName: string | null;
+}
+
+/** A restaurant review (demo-only extension). */
+export interface Review {
+  id: string;
+  restaurantId: string;
+  customerId: string;
+  customerName: string;
+  rating: number; // 1..5
+  comment: string;
+  createdAt: string;
+}
+
+/** Error surfaced by the API layer (real HTTP error or simulated fault). */
+export interface ApiError {
+  status: number;
+  error: string;
+  message: string;
+}
