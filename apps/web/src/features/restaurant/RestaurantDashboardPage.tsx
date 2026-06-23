@@ -28,11 +28,10 @@ import { formatVnd } from '@/lib/money';
 import { OrderStatus, type AdminOrderView } from '@/lib/types';
 import { isApiError } from '@/services/context';
 import { useStore } from '@/store/useStore';
-import { LiveSimNote, RestaurantSelect, useRestaurants } from './shared';
+import { ExtendedFeatureNote, RestaurantSelect, useRestaurants } from './shared';
 
 export function RestaurantDashboardPage() {
   const client = useStore((s) => s.client);
-  const mode = useStore((s) => s.mode);
   const toast = useStore((s) => s.toast);
 
   const { restaurants, loading: loadingList, selectedRestaurantId, setSelectedRestaurant, reload } =
@@ -66,7 +65,7 @@ export function RestaurantDashboardPage() {
 
   useEffect(() => {
     void loadOrders();
-  }, [loadOrders, mode]);
+  }, [loadOrders]);
 
   const counts = useMemo(() => {
     const by = (s: OrderStatus) => orders.filter((o) => o.status === s).length;
@@ -143,7 +142,7 @@ export function RestaurantDashboardPage() {
         }
       />
 
-      <LiveSimNote />
+      <ExtendedFeatureNote />
 
       {loadingList ? (
         <LoadingBlock label="Đang tải nhà hàng…" />

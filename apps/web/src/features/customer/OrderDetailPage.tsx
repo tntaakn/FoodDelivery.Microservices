@@ -1,4 +1,4 @@
-import { ArrowLeft, MapPin, Package, Star, XCircle } from 'lucide-react';
+import { ArrowLeft, Banknote, CreditCard, MapPin, Package, Star, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
@@ -18,7 +18,7 @@ import { formatDateTime, shortId } from '@/lib/format';
 import { formatVnd } from '@/lib/money';
 import { isApiError } from '@/services/context';
 import { useStore } from '@/store/useStore';
-import { OrderStatus } from '@/lib/types';
+import { OrderStatus, PaymentMethod } from '@/lib/types';
 import type { OrderDetailView } from '@/lib/types';
 
 const POLL_MS = 5000;
@@ -31,7 +31,6 @@ export function OrderDetailPage() {
   const { orderId } = useParams<{ orderId: string }>();
   const client = useStore((s) => s.client);
   const toast = useStore((s) => s.toast);
-  const mode = useStore((s) => s.mode);
 
   const [order, setOrder] = useState<OrderDetailView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -68,7 +67,7 @@ export function OrderDetailPage() {
     return () => {
       aliveRef.current = false;
     };
-  }, [load, mode]);
+  }, [load]);
 
   // Realtime polling while the order is not terminal (silent refresh, no spinner).
   // Keyed only on terminality so a poll's state update doesn't reset the interval.
@@ -142,6 +141,10 @@ export function OrderDetailPage() {
   }
 
   const canCancel = allowedTransitions('customer', order.status).includes(OrderStatus.CANCELLED);
+  const canPayWithVnpay =
+    order.paymentMethod === PaymentMethod.VNPAY &&
+    order.status === OrderStatus.PENDING &&
+    order.paymentUrl;
 
   return (
     <div>
@@ -152,11 +155,26 @@ export function OrderDetailPage() {
         title={`Đơn #${shortId(order.id)}`}
         subtitle={STATUS_META[order.status].description}
         actions={
-          canCancel ? (
-            <Button variant="danger" size="sm" onClick={() => setConfirmOpen(true)}>
-              <XCircle className="h-4 w-4" />
-              Hủy đơn
-            </Button>
+          canCancel || canPayWithVnpay ? (
+            <>
+              {canPayWithVnpay && (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    window.location.assign(order.paymentUrl ?? '');
+                  }}
+                >
+                  <CreditCard className="h-4 w-4" />
+                  Thanh toán
+                </Button>
+              )}
+              {canCancel && (
+                <Button variant="danger" size="sm" onClick={() => setConfirmOpen(true)}>
+                  <XCircle className="h-4 w-4" />
+                  Hủy đơn
+                </Button>
+              )}
+            </>
           ) : undefined
         }
       />
@@ -215,6 +233,17 @@ export function OrderDetailPage() {
               <Badge tone={STATUS_META[order.status].tone} dot>
                 {STATUS_META[order.status].label}
               </Badge>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-slate-500">Thanh toán</span>
+              <span className="flex items-center gap-1.5 text-slate-800">
+                {order.paymentMethod === PaymentMethod.VNPAY ? (
+                  <CreditCard className="h-4 w-4 text-slate-400" />
+                ) : (
+                  <Banknote className="h-4 w-4 text-slate-400" />
+                )}
+                {order.paymentMethod === PaymentMethod.VNPAY ? 'VNPay' : 'COD'}
+              </span>
             </div>
             <div className="flex items-start justify-between gap-4">
               <span className="text-slate-500">Địa chỉ giao</span>

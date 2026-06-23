@@ -1,8 +1,8 @@
-import { OrderStatus, type Review } from '@/lib/types';
+import { OrderStatus, PaymentMethod, type Review } from '@/lib/types';
 import type { MockMenu, MockOrder, MockRestaurant, MockState } from '@/services/mockTypes';
 
 /**
- * Seed data for Demo (mock) mode. Stable ids so cross-references (orders →
+ * Seed data for frontend-only extended flows. Stable ids so cross-references (orders →
  * restaurants, reviews → restaurants) line up. All prices are integer VND.
  */
 
@@ -35,7 +35,7 @@ export const SEED_RESTAURANTS: MockRestaurant[] = [
   },
   {
     id: R_PIZZA,
-    name: "Pizza 4P's (Demo)",
+    name: "Pizza 4P's",
     address: '8 Thái Văn Lung, Quận 1, TP.HCM',
     phone: '028 3622 0500',
     isActive: true,
@@ -118,6 +118,8 @@ export const SEED_ORDERS: MockOrder[] = [
     customerId: C_LAN,
     customerName: 'Nguyễn Thị Lan',
     status: OrderStatus.PENDING,
+    paymentMethod: PaymentMethod.COD,
+    paymentUrl: null,
     deliveryAddress: '88 Hàng Bông, Hoàn Kiếm, Hà Nội',
     items: [
       { menuItemId: 'i-pho-dac-biet', name: 'Phở đặc biệt', unitMinor: 75000, quantity: 2 },
@@ -137,6 +139,8 @@ export const SEED_ORDERS: MockOrder[] = [
     customerId: C_MINH,
     customerName: 'Trần Văn Minh',
     status: OrderStatus.COOKING,
+    paymentMethod: PaymentMethod.COD,
+    paymentUrl: null,
     deliveryAddress: '5 Tràng Tiền, Hoàn Kiếm, Hà Nội',
     items: [{ menuItemId: 'i-bun-combo', name: 'Combo Obama', unitMinor: 85000, quantity: 1 }],
     totalMinor: 85000,
@@ -149,10 +153,12 @@ export const SEED_ORDERS: MockOrder[] = [
     id: 'o-seed-3',
     cartId: 'cart-seed-3',
     restaurantId: R_PIZZA,
-    restaurantName: "Pizza 4P's (Demo)",
+    restaurantName: "Pizza 4P's",
     customerId: C_LAN,
     customerName: 'Nguyễn Thị Lan',
     status: OrderStatus.DELIVERING,
+    paymentMethod: PaymentMethod.COD,
+    paymentUrl: null,
     deliveryAddress: '27 Nguyễn Huệ, Quận 1, TP.HCM',
     items: [
       { menuItemId: 'i-pizza-pepperoni', name: 'Pizza Pepperoni', unitMinor: 250000, quantity: 1 },

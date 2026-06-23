@@ -1,5 +1,7 @@
-import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import { PaymentMethod } from '@food-delivery/shared-types';
+import { Body, Controller, HttpCode, HttpStatus, Post, Req } from '@nestjs/common';
 import { CommandBus } from '@nestjs/cqrs';
+import type { Request } from 'express';
 import { CurrentUserId } from '../../../common/identity/current-user-id.decorator';
 import { CheckoutCartCommand } from './checkout-cart.command';
 import { CheckoutCartDto } from './checkout-cart.dto';
@@ -16,9 +18,22 @@ export class CheckoutCartController {
   async checkout(
     @CurrentUserId() userId: string,
     @Body() dto: CheckoutCartDto,
+    @Req() req: Request,
   ): Promise<CheckoutResult> {
     return this.commandBus.execute(
-      new CheckoutCartCommand(userId, dto.deliveryAddress),
+      new CheckoutCartCommand(
+        userId,
+        dto.deliveryAddress,
+        dto.paymentMethod ?? PaymentMethod.COD,
+        getClientIp(req),
+      ),
     );
   }
+}
+
+function getClientIp(req: Request): string | undefined {
+  const forwarded = req.headers['x-forwarded-for'];
+  const firstForwarded = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+  const ip = firstForwarded?.split(',')[0]?.trim() || req.ip;
+  return ip && ip.length <= 45 ? ip : undefined;
 }

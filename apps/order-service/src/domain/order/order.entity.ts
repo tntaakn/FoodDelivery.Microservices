@@ -1,4 +1,4 @@
-import { OrderStatus } from '@food-delivery/shared-types';
+import { OrderStatus, PaymentMethod } from '@food-delivery/shared-types';
 import {
   IllegalStateTransitionError,
   InvariantViolationError,
@@ -12,6 +12,8 @@ export interface OrderProps {
   restaurantId: string;
   deliveryAddress: string;
   status: OrderStatus;
+  paymentMethod: PaymentMethod;
+  paymentUrl: string | null;
   items: OrderItem[];
   totalMinor: number;
 }
@@ -61,6 +63,7 @@ export class Order {
       quantity: number;
     }>;
     expectedTotalMinor: number;
+    paymentMethod: PaymentMethod;
   }): Order {
     const rawItems = Array.isArray(input.items) ? input.items : [];
     const items = rawItems.map((line) => OrderItem.create(line));
@@ -90,6 +93,8 @@ export class Order {
       restaurantId: Order.assertId(input.restaurantId, 'restaurantId'),
       deliveryAddress: Order.assertDeliveryAddress(input.deliveryAddress),
       status: OrderStatus.PENDING,
+      paymentMethod: Order.assertPaymentMethod(input.paymentMethod),
+      paymentUrl: null,
       items,
       totalMinor,
     });
@@ -117,6 +122,14 @@ export class Order {
     this.props.status = next;
   }
 
+  attachPaymentUrl(url: string): void {
+    const trimmed = (url ?? '').trim();
+    if (trimmed.length === 0) {
+      throw new InvariantViolationError('Đường dẫn thanh toán không được rỗng.');
+    }
+    this.props.paymentUrl = trimmed;
+  }
+
   get id(): string {
     return this.props.id;
   }
@@ -134,6 +147,12 @@ export class Order {
   }
   get status(): OrderStatus {
     return this.props.status;
+  }
+  get paymentMethod(): PaymentMethod {
+    return this.props.paymentMethod;
+  }
+  get paymentUrl(): string | null {
+    return this.props.paymentUrl;
   }
   get totalMinor(): number {
     return this.props.totalMinor;
@@ -155,5 +174,12 @@ export class Order {
       throw new InvariantViolationError('Địa chỉ giao hàng không được rỗng.');
     }
     return trimmed;
+  }
+
+  private static assertPaymentMethod(value: PaymentMethod): PaymentMethod {
+    if (!Object.values(PaymentMethod).includes(value)) {
+      throw new InvariantViolationError('Phương thức thanh toán không hợp lệ.');
+    }
+    return value;
   }
 }

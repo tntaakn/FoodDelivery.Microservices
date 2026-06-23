@@ -21,7 +21,6 @@ const PERSONAS: Persona[] = [
   { sub: 'seed-customer-lan', name: 'Nguyễn Thị Lan', email: 'lan@demo.vn', roles: ['customer'], blurb: 'Khách đã có sẵn đơn mẫu để theo dõi.' },
   { sub: 'seed-owner-pho', name: 'Quán Phở 1979', email: 'pho@demo.vn', roles: ['restaurant'], blurb: 'Quản lý thực đơn & xử lý đơn đến.' },
   { sub: 'seed-shipper-hung', name: 'Tài xế Hùng', email: 'hung@demo.vn', roles: ['shipper'], blurb: 'Nhận và giao các đơn đang chờ.' },
-  { sub: 'demo-allroles', name: 'Tài khoản Demo', email: 'demo@demo.vn', roles: ['customer', 'restaurant', 'shipper'], blurb: 'Đủ 3 vai trò — chuyển nhanh để xem toàn luồng.' },
 ];
 
 export function LoginScreen() {
@@ -71,7 +70,7 @@ export function LoginScreen() {
         </div>
         <div className="flex items-center gap-2 text-xs text-slate-400">
           <ShieldCheck className="h-4 w-4" />
-          Mặc định chạy chế độ <b className="mx-1 text-slate-600">Demo</b> (mô phỏng) — không cần bật backend.
+          Luôn gọi <b className="mx-1 text-slate-600">api-gateway local</b> — hãy bật backend trước khi thao tác.
         </div>
       </div>
 

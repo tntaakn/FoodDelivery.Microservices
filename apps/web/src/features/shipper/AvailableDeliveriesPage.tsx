@@ -7,14 +7,13 @@ import { formatVnd } from '@/lib/money';
 import { isApiError } from '@/services/context';
 import { useStore } from '@/store/useStore';
 import type { AdminOrderView } from '@/lib/types';
-import { formatDistanceKm, itemsSummary, LiveModeNote } from './shared';
+import { formatDistanceKm, itemsSummary, ShipperBackendNote } from './shared';
 
 const POLL_MS = 5000;
 
 export function AvailableDeliveriesPage() {
   const client = useStore((s) => s.client);
   const auth = useStore((s) => s.auth);
-  const mode = useStore((s) => s.mode);
   const toast = useStore((s) => s.toast);
   const navigate = useNavigate();
 
@@ -51,7 +50,7 @@ export function AvailableDeliveriesPage() {
       aliveRef.current = false;
       window.clearInterval(id);
     };
-  }, [load, mode]);
+  }, [load]);
 
   const available = useMemo(
     () => orders.filter((o) => o.status === 'COOKING' && o.assignedShipperId == null),
@@ -87,7 +86,7 @@ export function AvailableDeliveriesPage() {
         subtitle="Các đơn đã nấu xong, sẵn sàng để nhận giao."
       />
 
-      {mode === 'live' && <LiveModeNote />}
+      <ShipperBackendNote />
 
       <div className="mb-6 grid grid-cols-2 gap-4 sm:max-w-md">
         <Stat

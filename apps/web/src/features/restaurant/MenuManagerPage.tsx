@@ -29,7 +29,6 @@ function parsePrice(raw: string): number | null {
 
 export function MenuManagerPage() {
   const client = useStore((s) => s.client);
-  const mode = useStore((s) => s.mode);
   const toast = useStore((s) => s.toast);
 
   const { restaurants, loading: loadingList, selectedRestaurantId, setSelectedRestaurant } =
@@ -77,7 +76,7 @@ export function MenuManagerPage() {
 
   useEffect(() => {
     void loadMenus();
-  }, [loadMenus, mode]);
+  }, [loadMenus]);
 
   const closeMenuModal = () => {
     setMenuOpen(false);

@@ -22,6 +22,7 @@ const ROUTES = {
   restaurants: ['api/v1/restaurants', 'api/v1/restaurants/*'],
   cart: ['api/v1/cart', 'api/v1/cart/*'],
   orders: ['api/v1/orders', 'api/v1/orders/*'],
+  payments: ['api/v1/payments', 'api/v1/payments/*'],
 } as const;
 
 /** Methods that mutate state — protected on the otherwise-public restaurant routes. */
@@ -57,6 +58,7 @@ export class AppModule implements NestModule {
     const restaurantUrl = this.config.getOrThrow<string>('RESTAURANT_SERVICE_URL');
     const cartUrl = this.config.getOrThrow<string>('CART_SERVICE_URL');
     const orderUrl = this.config.getOrThrow<string>('ORDER_SERVICE_URL');
+    const paymentUrl = this.config.getOrThrow<string>('PAYMENT_SERVICE_URL');
 
     // ── 1) AuthN FIRST (registration order = execution order) ────────────────
     // Public:    GET /api/v1/restaurants/**  (browse restaurants & menus)
@@ -79,5 +81,8 @@ export class AppModule implements NestModule {
     consumer
       .apply(buildProxy({ name: 'order', target: orderUrl, timeoutMs }))
       .forRoutes(...ROUTES.orders);
+    consumer
+      .apply(buildProxy({ name: 'payment', target: paymentUrl, timeoutMs }))
+      .forRoutes(...ROUTES.payments);
   }
 }

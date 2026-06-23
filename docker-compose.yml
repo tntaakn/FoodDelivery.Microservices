@@ -5,7 +5,7 @@
 #   - restaurant-db   PostgreSQL  -> Restaurant / Menu / MenuItem
 #   - order-db        PostgreSQL  -> Order / OrderItem
 #   - cart-redis      Redis       -> in-memory cart (giỏ hàng)
-#   - message-broker  RabbitMQ    -> async event backbone (CartCheckout, OrderCreated...)
+#   - message-broker  RabbitMQ    -> async event backbone (CartCheckout, PaymentCompleted...)
 #
 # NETWORKING: all services join the `food-delivery-net` bridge network. Docker's
 # embedded DNS resolves each SERVICE NAME (e.g. `restaurant-db`) to that
@@ -111,7 +111,7 @@ services:
   # ---------------------------------------------------------------------------
   # All app env uses Docker-mode hostnames (service names on food-delivery-net),
   # NEVER localhost. Browser traffic enters ONLY through api-gateway (:5000);
-  # the 5001/5002/5003 host port maps are for local debugging convenience.
+  # the 5001/5002/5003/5004 host port maps are for local debugging convenience.
   # ===========================================================================
 
   # ---------------------------------------------------------------------------
@@ -186,12 +186,48 @@ services:
       DATABASE_URL: postgresql://food_delivery_user:SecurePassword123@order-db:5432/order_db?schema=public
       RABBITMQ_URL: amqp://guest:guest@message-broker:5672
       RABBITMQ_CART_CHECKOUT_QUEUE: cart_checkout_queue
+      RABBITMQ_PAYMENT_COMPLETED_QUEUE: payment_completed_queue
       RABBITMQ_PREFETCH: 1
+      PAYMENT_SERVICE_URL: http://payment-service:5004
+      PAYMENT_INTERNAL_API_KEY: dev-only-payment-internal-key-2026
+      PAYMENT_HTTP_TIMEOUT_MS: 5000
     ports:
       - "5003:5003"
     depends_on:
       order-db:
         condition: service_healthy
+      message-broker:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+    networks:
+      - food-delivery-net
+
+  # ---------------------------------------------------------------------------
+  # payment-service — VNPay integration; publishes PaymentCompletedEvent
+  # ---------------------------------------------------------------------------
+  payment-service:
+    build:
+      context: .
+      dockerfile: apps/payment-service/Dockerfile
+    image: food-delivery/payment-service
+    container_name: payment-service-container
+    restart: unless-stopped
+    environment:
+      PORT: 5004
+      PAYMENT_INTERNAL_API_KEY: dev-only-payment-internal-key-2026
+      RABBITMQ_URL: amqp://guest:guest@message-broker:5672
+      RABBITMQ_PAYMENT_COMPLETED_QUEUE: payment_completed_queue
+      RABBITMQ_PUBLISH_TIMEOUT_MS: 5000
+      VNPAY_TMN_CODE: HGYO2AEQ
+      VNPAY_HASH_SECRET: L26KP0SZMOSUNFERFCWDO4IB1TFSTNIM
+      VNPAY_URL: https://sandbox.vnpayment.vn/paymentv2/vpcpay.html
+      VNPAY_RETURN_URL: ${PUBLIC_GATEWAY_URL:-http://localhost:5000}/api/v1/payments/vnpay/return
+      VNPAY_EXPIRE_MINUTES: 15
+      CUSTOMER_APP_URL: http://localhost:3001
+    ports:
+      - "5004:5004"
+    depends_on:
       message-broker:
         condition: service_healthy
     networks:
@@ -215,6 +251,7 @@ services:
       RESTAURANT_SERVICE_URL: http://restaurant-service:5001
       CART_SERVICE_URL: http://cart-service:5002
       ORDER_SERVICE_URL: http://order-service:5003
+      PAYMENT_SERVICE_URL: http://payment-service:5004
       PROXY_TIMEOUT_MS: 30000
     ports:
       - "5000:5000"
@@ -224,6 +261,8 @@ services:
       cart-service:
         condition: service_healthy
       order-service:
+        condition: service_healthy
+      payment-service:
         condition: service_healthy
     networks:
       - food-delivery-net

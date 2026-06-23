@@ -51,6 +51,7 @@ loading nvm so new interactive shells use Node 22.
 | `restaurant-service` | 5001 | Built, Dockerized | Restaurants, menus, menu items |
 | `cart-service` | 5002 | Built, Dockerized | Redis-backed cart and checkout publisher |
 | `order-service` | 5003 | Built, Dockerized | HTTP order API and RabbitMQ checkout consumer |
+| `payment-service` | 5004 | Built, Dockerized | VNPay payment URL/IPN integration and payment event publisher |
 | `restaurant-db` | 5431 -> 5432 | Dockerized | PostgreSQL database `restaurant_db` |
 | `order-db` | 5532 -> 5432 | Dockerized | PostgreSQL database `order_db` |
 | `cart-redis` | 6380 -> 6379 | Dockerized | Redis cart store |
@@ -84,6 +85,7 @@ curl http://localhost:5000/health
 curl http://localhost:5001/health
 curl http://localhost:5002/health
 curl http://localhost:5003/health
+curl http://localhost:5004/health
 ```
 
 Run frontend apps on the host. Each command starts the same Vite codebase in a
@@ -98,15 +100,17 @@ pnpm --filter @food-delivery/web dev:shipper     # http://localhost:3003
 
 `pnpm --filter @food-delivery/web dev` is an alias for `dev:system`.
 
-For Live mode in any frontend app:
+Frontend apps always call the local API gateway. Before using app workflows,
+make sure the backend is running.
 
-1. Open Settings.
-2. Set data source to `Live`.
-3. Keep Gateway URL as `http://localhost:5000`.
-4. Set JWT secret to `dev-only-secret-change-me-2026`.
+In Settings:
 
-The frontend signs local HS256 demo JWTs in the browser because there is no real
-auth service yet. The gateway CORS allow-list includes `http://localhost:3000`,
+1. Keep Gateway URL as `http://localhost:5000`.
+2. Keep JWT secret as `dev-only-secret-change-me-2026` unless gateway
+   `JWT_SECRET` was changed.
+
+The frontend signs local HS256 JWTs in the browser because there is no real auth
+service yet. The gateway CORS allow-list includes `http://localhost:3000`,
 `:3001`, `:3002`, and `:3003`.
 
 Stop or reset:
@@ -118,17 +122,40 @@ docker compose down -v
 
 `docker compose down -v` wipes local Postgres, Redis, and RabbitMQ volumes.
 
+### VNPay Sandbox / Ngrok
+
+VNPay IPN is server-to-server, so VNPay cannot call `localhost`. For real
+sandbox checkout, keep an HTTPS tunnel open to the gateway:
+
+```bash
+ngrok http 5000
+PUBLIC_GATEWAY_URL=https://<your-ngrok-domain> docker compose up -d --build
+```
+
+The payment URL uses:
+
+- `VNPAY_RETURN_URL=${PUBLIC_GATEWAY_URL}/api/v1/payments/vnpay/return`
+
+Configure the VNPay Merchant Admin IPN URL separately:
+
+- `${PUBLIC_GATEWAY_URL}/api/v1/payments/vnpay/ipn`
+
+If ngrok is not running or VNPay still points to an old tunnel URL, payment can
+succeed at VNPay but the order will remain `PENDING` because `payment.completed`
+never reaches RabbitMQ/order-service. The current session used:
+`https://wasabi-require-carnation.ngrok-free.dev`.
+
 ## Fresh Database Seed
 
-There is no committed seed script yet. If volumes are empty, Live mode can still
-run, but restaurant data may be empty until you create data.
+There is no committed seed script yet. If volumes are empty, the frontend still
+connects to the API, but restaurant data may be empty until you create data.
 
 Quick seed through `restaurant-service`:
 
 ```bash
 restaurant_id=$(curl -s -X POST http://localhost:5001/api/v1/restaurants \
   -H 'Content-Type: application/json' \
-  -d '{"name":"Pho Demo Live","address":"12 Ly Quoc Su, Ha Noi","phone":"024 0000 0000"}' \
+  -d '{"name":"Pho Local API","address":"12 Ly Quoc Su, Ha Noi","phone":"024 0000 0000"}' \
   | node -pe "JSON.parse(require('fs').readFileSync(0,'utf8')).id")
 
 menu_id=$(curl -s -X POST "http://localhost:5001/api/v1/restaurants/$restaurant_id/menus" \
@@ -138,7 +165,7 @@ menu_id=$(curl -s -X POST "http://localhost:5001/api/v1/restaurants/$restaurant_
 
 curl -X POST "http://localhost:5001/api/v1/restaurants/$restaurant_id/menus/$menu_id/items" \
   -H 'Content-Type: application/json' \
-  -d '{"name":"Pho bo tai","description":"Mon seed Live de demo gio hang va checkout","priceMinor":55000,"isAvailable":true}'
+  -d '{"name":"Pho bo tai","description":"Mon seed API de demo gio hang va checkout","priceMinor":55000,"isAvailable":true}'
 ```
 
 Check through the gateway:
@@ -159,6 +186,7 @@ service names and container ports:
 - `restaurant-service:5001`
 - `cart-service:5002`
 - `order-service:5003`
+- `payment-service:5004`
 
 When running an app on the host with `pnpm dev`, use host ports instead:
 
@@ -167,9 +195,11 @@ When running an app on the host with `pnpm dev`, use host ports instead:
 - `localhost:6380` for Redis
 - `localhost:5673` for RabbitMQ
 - `localhost:5001`, `localhost:5002`, `localhost:5003` for services
+- `localhost:5004` for payment-service
 
-The committed `.env.example` files document both modes. Compose injects Docker
-mode environment variables directly and does not rely on local `.env` files.
+The committed `.env.example` files document local API settings. Compose injects
+Docker-mode environment variables directly and does not rely on local `.env`
+files.
 
 ## Backend Decisions
 
@@ -186,6 +216,9 @@ mode environment variables directly and does not rely on local `.env` files.
   `x-user-id`, `x-user-email`, and `x-user-roles` from a verified HS256 JWT.
 - Public routes: `GET /api/v1/restaurants/**`.
 - Protected routes: all cart routes, all order routes, and restaurant writes.
+- Payment callback routes (`/api/v1/payments/**`) are proxied publicly so VNPay
+  can call IPN/return through the gateway. The internal create-payment command is
+  protected downstream by `x-internal-api-key` in payment-service.
 - Downstream timeout is controlled by `PROXY_TIMEOUT_MS`.
 
 ### Restaurant Service
@@ -214,8 +247,9 @@ mode environment variables directly and does not rely on local `.env` files.
 - The service calls `restaurant-service` directly to fetch authoritative item
   name, price, and availability. It does not trust client-supplied money.
 - `customerId` comes only from gateway-injected `x-user-id`.
-- Checkout emits `CartCheckoutEvent` to `cart_checkout_queue`, then clears the
-  cart best-effort.
+- Checkout accepts `paymentMethod` (`COD` or `VNPAY`), emits
+  `CartCheckoutEvent` to `cart_checkout_queue`, then clears the cart
+  best-effort.
 - Redis and RabbitMQ failures are surfaced as clean 503 responses where possible;
   `/health` does not depend on Redis.
 - Remaining reliability hardening: publisher confirms or transactional outbox,
@@ -227,6 +261,13 @@ mode environment variables directly and does not rely on local `.env` files.
 - Consumes `CartCheckoutEvent` from `cart_checkout_queue` with manual ACK.
 - Creates orders idempotently using both `ProcessedEvent(eventId)` and unique
   `Order.cartId` in one Prisma transaction.
+- Payment branch:
+  - `COD`: order is created and immediately advanced from `PENDING` to
+    `COOKING`.
+  - `VNPAY`: order-service calls payment-service internally to create a VNPay
+    sandbox payment URL, stores it on the order, and keeps the order `PENDING`.
+- Consumes `PaymentCompletedEvent` from `payment_completed_queue`; when amount
+  matches the order total, a pending VNPay order moves to `COOKING`.
 - `Order` aggregate owns status transitions and recomputes total money from
   order lines.
 - Query endpoints are owner-scoped by `x-user-id`; other users see 404.
@@ -235,6 +276,23 @@ mode environment variables directly and does not rely on local `.env` files.
 - `OrderCreatedEvent` contract exists but publishing is deferred.
 - Remaining hardening: dead-letter queue, retry backoff, and role-based
   authorization for status updates.
+
+### Payment Service
+
+- NestJS app on port 5004.
+- Generates VNPay sandbox URLs for internal order-service calls only. The command
+  endpoint requires `x-internal-api-key`; browser traffic cannot create payment
+  URLs directly.
+- VNPay request signing uses HMAC SHA512 over sorted query parameters. Amount is
+  sent to VNPay as VND * 100, while the app stores money as integer VND.
+- `GET /api/v1/payments/vnpay/ipn` verifies VNPay checksum and publishes
+  `PaymentCompletedEvent` to `payment_completed_queue` on successful
+  transactions (`vnp_ResponseCode=00` and `vnp_TransactionStatus=00`).
+- `GET /api/v1/payments/vnpay/return` verifies the checksum for browser return
+  context and redirects users back to the customer app order page. Order state is
+  still updated by IPN, not by browser return.
+- Sandbox config lives in Docker Compose for local development. Do not use the
+  sandbox terminal/hash secret for production payments.
 
 ## Frontend Decisions
 
@@ -246,12 +304,16 @@ mode environment variables directly and does not rely on local `.env` files.
   - System Dashboard (`/system`) for app/API, infrastructure, database metrics,
     service topology, and request/event inspection.
 - `customer` runs on port 3001 and exposes only customer routes.
+- Customer checkout lets the user choose `COD` or `VNPAY`. Because checkout is
+  still event-driven (`cart-service` returns `cartId`, not `orderId`), the UI
+  polls the customer order list by `cartId`; for VNPay it redirects to the
+  returned `paymentUrl` once order-service has created the pending order.
 - `restaurant` runs on port 3002 and exposes only restaurant routes.
 - `shipper` runs on port 3003 and exposes only shipper routes.
-- Demo mode uses a browser-side mock backend that simulates service hops,
-  RabbitMQ, Redis, Postgres, idempotency, and role workflows.
-- Live mode calls the real gateway for implemented backend endpoints.
-- Even in Live mode, features with no backend endpoint still use the mock layer:
+- Built backend endpoints always call the real gateway on `http://localhost:5000`.
+- There is no app-level data-source toggle anymore; local runs assume Docker
+  backend services are running.
+- Features with no backend endpoint still use a frontend-only extension layer:
   shipper board, restaurant-wide incoming order board, reviews, toggle
   availability, and some cross-role realtime flows.
 - Realtime is currently simulated/polled. Real WebSocket/SSE is planned.
@@ -267,7 +329,7 @@ monorepo. On host, `@prisma/client` generation can clobber the other service's
 client. On Windows, the query engine DLL can also be locked by a running
 service. Docker gives each service its own generated client and engine.
 
-The three Prisma/service Dockerfiles keep an intact workspace stage so Prisma's
+The Prisma-backed service Dockerfiles keep an intact workspace stage so Prisma's
 generated `.prisma/client`, native engine, and CLI are present. Images are larger
 than ideal, but reliable for local work. Slimmer images are a later task.
 
@@ -316,9 +378,9 @@ Expected health endpoints:
   unless service env is also updated.
 - Container cannot reach a dependency: check that the URL uses Docker service
   names, not `localhost`.
-- Web Live mode returns 401: the in-app JWT secret must match gateway
+- Protected requests return 401: the in-app JWT secret must match gateway
   `JWT_SECRET`. For compose, use `dev-only-secret-change-me-2026`.
-- Web Live mode CORS error: the app origin must be in gateway `CORS_ORIGINS`.
+- Frontend CORS error: the app origin must be in gateway `CORS_ORIGINS`.
   Compose allows `http://localhost:3000`, `:3001`, `:3002`, and `:3003`.
 - Host-run service binds the wrong port: an ambient shell `PORT` can override
   `.env`. Unset it or set the intended port explicitly.

@@ -1,11 +1,11 @@
 /**
- * Minimal HS256 JWT signer for "Live" mode.
+ * Minimal HS256 JWT signer for local gateway calls.
  *
  * The platform has NO auth-service yet (see CONTEXT.md): the gateway only
  * *verifies* HS256 tokens signed with its `JWT_SECRET`. So to call protected
  * routes (cart/orders) against the real gateway, this demo mints a short-lived
  * HS256 token in the browser using a secret the user supplies in Settings (it
- * must match the gateway's `.env` `JWT_SECRET`). Demo mode never needs this.
+ * must match the gateway's `.env` `JWT_SECRET`).
  */
 
 function base64UrlEncode(bytes: Uint8Array): string {

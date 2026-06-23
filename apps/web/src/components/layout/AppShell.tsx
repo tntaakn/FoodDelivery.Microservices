@@ -17,13 +17,12 @@ export function AppShell() {
   );
 
   const auth = useStore((s) => s.auth);
-  const mode = useStore((s) => s.mode);
   const refreshCart = useStore((s) => s.refreshCart);
 
-  // Keep the topbar cart badge in sync on login / mode switch (customers only).
+  // Keep the topbar cart badge in sync on login (customers only).
   useEffect(() => {
     if (auth?.roles.includes('customer')) void refreshCart();
-  }, [auth?.sub, auth?.roles, mode, refreshCart]);
+  }, [auth?.sub, auth?.roles, refreshCart]);
 
   return (
     <div className="flex h-screen overflow-hidden bg-slate-50">

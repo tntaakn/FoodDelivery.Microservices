@@ -1,4 +1,4 @@
-import { CART_CHECKOUT_QUEUE, EVENT_PATTERNS } from '@/lib/constants';
+import { CART_CHECKOUT_QUEUE, EVENT_PATTERNS, PAYMENT_COMPLETED_QUEUE } from '@/lib/constants';
 import { uuid } from '@/lib/ids';
 import { sumLines } from '@/lib/money';
 import {
@@ -9,6 +9,8 @@ import {
   type CreateRestaurantDto,
   type MenuView,
   type OrderDetailView,
+  PaymentMethod,
+  type PaymentMethod as PaymentMethodT,
   type OrderStatus,
   OrderStatus as Status,
   type OrderSummaryView,
@@ -27,8 +29,8 @@ const MAX_MONEY_MINOR = 2_000_000_000;
  * In-browser simulation of the whole backend (gateway + 3 services + RabbitMQ +
  * Redis + Postgres). Faithfully reproduces the real API contracts AND the
  * service-to-service interactions, logging every hop so the System panel can
- * visualize the flow. Used for Demo mode and for the extended (unbuilt) features
- * in Live mode (shipper boards, restaurant order boards, reviews).
+ * visualize the flow. Used only for extended features that do not have backend
+ * endpoints yet (shipper boards, restaurant order boards, reviews).
  */
 export class MockBackend {
   private state: MockState = buildSeedState();
@@ -42,18 +44,17 @@ export class MockBackend {
       target: 'web',
       label: 'Đã nạp lại dữ liệu demo (seed)',
       ok: true,
-      mode: 'mock',
     });
   }
 
   /* ── logging helpers ──────────────────────────────────────────────────── */
 
   private async hop(
-    input: Omit<ActivityInput, 'mode'>,
+    input: ActivityInput,
     pulseNodes: string[] = [],
     pause = 60,
   ): Promise<void> {
-    this.rt.log({ ...input, mode: 'mock' });
+    this.rt.log(input);
     for (const n of pulseNodes) this.rt.pulse(n);
     if (pause > 0) await delay(pause);
   }
@@ -204,7 +205,7 @@ export class MockBackend {
     if (!item) throw apiError(404, 'Not Found', 'Không tìm thấy món.');
     item.isAvailable = isAvailable;
     await this.hop(
-      { kind: 'db', source: 'restaurant', target: 'restaurant-db', label: `UPDATE isAvailable=${isAvailable}`, ok: true, detail: 'Tính năng mở rộng (mock)' },
+      { kind: 'db', source: 'restaurant', target: 'restaurant-db', label: `UPDATE isAvailable=${isAvailable}`, ok: true, detail: 'Tính năng mở rộng chưa có endpoint backend' },
       ['restaurant', 'restaurant-db'],
       0,
     );
@@ -278,6 +279,7 @@ export class MockBackend {
     userId: string,
     customerName: string,
     deliveryAddress: string,
+    paymentMethod: PaymentMethodT = PaymentMethod.COD,
   ): Promise<{ accepted: true; orderId: string; cartId: string; eventId: string }> {
     await this.requireAuthHop('POST', '/api/v1/cart/checkout');
     await this.hop({ kind: 'route', source: 'gateway', target: 'cart', label: 'proxy → cart-service', ok: true }, ['cart']);
@@ -312,6 +314,7 @@ export class MockBackend {
           items: cart.items.map((l) => ({ menuItemId: l.menuItemId, name: l.name, unitMinor: l.unitMinor, quantity: l.quantity })),
           totalMinor,
           deliveryAddress,
+          paymentMethod,
           occurredAt: new Date().toISOString(),
         },
       },
@@ -319,7 +322,7 @@ export class MockBackend {
       120,
     );
 
-    // order-service consumes it (manual ACK) and creates a PENDING order idempotently.
+    // order-service consumes it (manual ACK) and creates an order idempotently.
     await this.hop({ kind: 'consume', source: 'rabbitmq', target: 'order', label: `consume ${EVENT_PATTERNS.CART_CHECKOUT} (manual ack)`, ok: true }, ['order'], 80);
 
     const orderId = uuid();
@@ -336,7 +339,12 @@ export class MockBackend {
         restaurantName: restaurant?.name ?? 'Nhà hàng',
         customerId: userId,
         customerName,
-        status: Status.PENDING,
+        status: paymentMethod === PaymentMethod.COD ? Status.COOKING : Status.PENDING,
+        paymentMethod,
+        paymentUrl:
+          paymentMethod === PaymentMethod.VNPAY
+            ? `https://sandbox.vnpayment.vn/paymentv2/vpcpay.html?mockOrder=${encodeURIComponent(orderId)}`
+            : null,
         totalMinor,
         deliveryAddress,
         items: cart.items.map((l) => ({ menuItemId: l.menuItemId, name: l.name, unitMinor: l.unitMinor, quantity: l.quantity })),
@@ -346,6 +354,11 @@ export class MockBackend {
         updatedAt: nowIso,
       };
       this.state.orders.unshift(order);
+
+      if (paymentMethod === PaymentMethod.VNPAY) {
+        await this.hop({ kind: 'route', source: 'order', target: 'payment', label: 'POST /payments/vnpay (internal)', ok: true }, ['payment'], 40);
+        await this.hop({ kind: 'event', source: 'payment', target: 'rabbitmq', label: `publish ${EVENT_PATTERNS.PAYMENT_COMPLETED} → ${PAYMENT_COMPLETED_QUEUE}`, ok: true }, ['rabbitmq'], 80);
+      }
     }
 
     // Cart cleared after publish (best-effort in the real service).
@@ -365,8 +378,11 @@ export class MockBackend {
       .filter((o) => o.customerId === userId)
       .map((o) => ({
         id: o.id,
+        cartId: o.cartId,
         restaurantId: o.restaurantId,
         status: o.status,
+        paymentMethod: o.paymentMethod,
+        paymentUrl: o.paymentUrl,
         totalMinor: o.totalMinor,
         deliveryAddress: o.deliveryAddress,
         itemCount: o.items.reduce((n, it) => n + it.quantity, 0),
@@ -404,12 +420,12 @@ export class MockBackend {
   /* ── extended (no real endpoint): admin/shipper boards + reviews ──────── */
 
   async listOrdersByRestaurant(restaurantId: string): Promise<AdminOrderView[]> {
-    await this.hop({ kind: 'system', source: 'web', target: 'order', label: 'Bảng đơn nhà hàng (mở rộng, mock)', ok: true, detail: 'Backend chưa có endpoint liệt kê đơn theo nhà hàng' }, [], 0);
+    await this.hop({ kind: 'system', source: 'web', target: 'order', label: 'Bảng đơn nhà hàng (mở rộng)', ok: true, detail: 'Backend chưa có endpoint liệt kê đơn theo nhà hàng' }, [], 0);
     return this.state.orders.filter((o) => o.restaurantId === restaurantId).map((o) => this.toAdmin(o));
   }
 
   async listDeliveries(): Promise<AdminOrderView[]> {
-    await this.hop({ kind: 'system', source: 'web', target: 'order', label: 'Bảng giao hàng (mở rộng, mock)', ok: true, detail: 'Vai trò shipper là tính năng mở rộng' }, [], 0);
+    await this.hop({ kind: 'system', source: 'web', target: 'order', label: 'Bảng giao hàng (mở rộng)', ok: true, detail: 'Vai trò shipper là tính năng mở rộng' }, [], 0);
     return this.state.orders
       .filter((o) => o.status === Status.COOKING || o.status === Status.DELIVERING)
       .map((o) => this.toAdmin(o));
@@ -436,7 +452,7 @@ export class MockBackend {
   async addReview(review: Omit<Review, 'id' | 'createdAt'>): Promise<Review> {
     const full: Review = { ...review, id: uuid(), createdAt: new Date().toISOString() };
     this.state.reviews.unshift(full);
-    await this.hop({ kind: 'system', source: 'web', target: 'web', label: 'Thêm đánh giá (mở rộng, mock)', ok: true }, [], 0);
+    await this.hop({ kind: 'system', source: 'web', target: 'web', label: 'Thêm đánh giá (mở rộng)', ok: true }, [], 0);
     return full;
   }
 
@@ -468,6 +484,8 @@ export class MockBackend {
       cartId: o.cartId,
       restaurantId: o.restaurantId,
       status: o.status,
+      paymentMethod: o.paymentMethod,
+      paymentUrl: o.paymentUrl,
       totalMinor: o.totalMinor,
       deliveryAddress: o.deliveryAddress,
       items: o.items.map((it) => ({ ...it })),

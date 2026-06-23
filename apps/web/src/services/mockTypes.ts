@@ -1,6 +1,6 @@
-import type { OrderItemView, OrderStatus, Review } from '@/lib/types';
+import type { OrderItemView, OrderStatus, PaymentMethod, Review } from '@/lib/types';
 
-/** In-memory entity shapes for the simulated backend (Demo mode). */
+/** In-memory entity shapes for frontend-only extended flows. */
 
 export interface MockMenuItem {
   id: string;
@@ -46,6 +46,8 @@ export interface MockOrder {
   customerId: string;
   customerName: string;
   status: OrderStatus;
+  paymentMethod: PaymentMethod;
+  paymentUrl: string | null;
   totalMinor: number;
   deliveryAddress: string;
   items: OrderItemView[];

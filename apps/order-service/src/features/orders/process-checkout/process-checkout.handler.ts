@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import { CommandHandler, type ICommandHandler } from '@nestjs/cqrs';
 import { EVENT_PATTERNS } from '@food-delivery/shared-events';
+import { OrderStatus, PaymentMethod } from '@food-delivery/shared-types';
 import { Order } from '../../../domain/order/order.entity';
 import { OrderRepository } from '../../../domain/order/order.repository';
+import { PaymentClient } from '../../../domain/payment/payment.client';
 import { ProcessCheckoutCommand } from './process-checkout.command';
 
 /**
@@ -25,7 +27,10 @@ export class ProcessCheckoutHandler
 {
   private readonly logger = new Logger(ProcessCheckoutHandler.name);
 
-  constructor(private readonly orders: OrderRepository) {}
+  constructor(
+    private readonly orders: OrderRepository,
+    private readonly payments: PaymentClient,
+  ) {}
 
   async execute(command: ProcessCheckoutCommand): Promise<void> {
     const { event } = command;
@@ -40,6 +45,7 @@ export class ProcessCheckoutHandler
 
     // Build the order — domain enforces every invariant (non-empty lines, money,
     // total = sum of lines). A violation throws a DomainError ⇒ poison message.
+    const paymentMethod = event.paymentMethod ?? PaymentMethod.COD;
     const order = Order.createFromCheckout({
       id: randomUUID(),
       cartId: event.cartId,
@@ -48,7 +54,19 @@ export class ProcessCheckoutHandler
       deliveryAddress: event.deliveryAddress,
       items: event.items,
       expectedTotalMinor: event.totalMinor,
+      paymentMethod,
     });
+
+    if (paymentMethod === PaymentMethod.COD) {
+      order.changeStatus(OrderStatus.COOKING);
+    } else {
+      const { paymentUrl } = await this.payments.createVnpayPayment({
+        orderId: order.id,
+        amountMinor: order.totalMinor,
+        customerIp: event.customerIp,
+      });
+      order.attachPaymentUrl(paymentUrl);
+    }
 
     // (2) Atomic create-order + mark-processed. P2002 on a concurrent duplicate
     // is swallowed inside the repo and reported as created:false.
@@ -60,7 +78,7 @@ export class ProcessCheckoutHandler
     if (created) {
       this.logger.log(
         `Đã tạo đơn ${order.id} từ cart ${event.cartId} cho khách ${event.customerId} ` +
-          `(${order.items.length} món, tổng ${order.totalMinor} VND).`,
+          `(${order.items.length} món, tổng ${order.totalMinor} VND, ${order.paymentMethod}).`,
       );
     } else {
       this.logger.warn(

@@ -21,7 +21,7 @@ import { formatVnd } from '@/lib/money';
 import { OrderStatus, type AdminOrderView } from '@/lib/types';
 import { isApiError } from '@/services/context';
 import { useStore } from '@/store/useStore';
-import { LiveSimNote, RestaurantSelect, useRestaurants } from './shared';
+import { ExtendedFeatureNote, RestaurantSelect, useRestaurants } from './shared';
 
 const POLL_MS = 5000;
 
@@ -39,7 +39,6 @@ function itemsSummary(order: AdminOrderView): string {
 
 export function IncomingOrdersPage() {
   const client = useStore((s) => s.client);
-  const mode = useStore((s) => s.mode);
   const toast = useStore((s) => s.toast);
 
   const { restaurants, loading: loadingList, selectedRestaurantId, setSelectedRestaurant } =
@@ -88,7 +87,7 @@ export function IncomingOrdersPage() {
 
   useEffect(() => {
     void refresh(true);
-  }, [refresh, mode]);
+  }, [refresh]);
 
   useEffect(() => {
     if (!selectedRestaurantId) return;
@@ -96,7 +95,7 @@ export function IncomingOrdersPage() {
       void refreshRef.current(false);
     }, POLL_MS);
     return () => window.clearInterval(id);
-  }, [selectedRestaurantId, mode]);
+  }, [selectedRestaurantId]);
 
   const grouped = useMemo(() => {
     const g: Record<OrderStatus, AdminOrderView[]> = {
@@ -150,7 +149,7 @@ export function IncomingOrdersPage() {
         }
       />
 
-      <LiveSimNote />
+      <ExtendedFeatureNote />
 
       {loadingList ? (
         <LoadingBlock label="Đang tải nhà hàng…" />

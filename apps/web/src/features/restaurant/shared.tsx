@@ -8,11 +8,10 @@ import type { RestaurantListItem } from '@/lib/types';
 /**
  * Loads the restaurant list and keeps `selectedRestaurantId` valid: if it is
  * null OR not in the loaded list, it defaults to the first restaurant. Shared by
- * all three restaurant-console screens. Reloads when `mode` changes.
+ * all three restaurant-console screens.
  */
 export function useRestaurants() {
   const client = useStore((s) => s.client);
-  const mode = useStore((s) => s.mode);
   const toast = useStore((s) => s.toast);
   const selectedRestaurantId = useStore((s) => s.selectedRestaurantId);
   const setSelectedRestaurant = useStore((s) => s.setSelectedRestaurant);
@@ -34,7 +33,7 @@ export function useRestaurants() {
 
   useEffect(() => {
     void load();
-  }, [load, mode]);
+  }, [load]);
 
   // Keep the selection valid against the loaded list.
   useEffect(() => {
@@ -73,19 +72,12 @@ export function RestaurantSelect({
   );
 }
 
-/**
- * Info note shown in Live mode: restaurant-scoped order boards have no real
- * endpoint, so they always read from the simulated ledger.
- */
-export function LiveSimNote() {
-  const mode = useStore((s) => s.mode);
-  if (mode !== 'live') return null;
+export function ExtendedFeatureNote() {
   return (
     <div className="mb-5 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
       <Info className="mt-0.5 h-4 w-4 shrink-0" />
       <span>
-        Bảng đơn theo nhà hàng là tính năng mở rộng — luôn dùng dữ liệu mô phỏng. Để xem luồng đầy đủ,
-        dùng chế độ Demo.
+        Bảng đơn theo nhà hàng là tính năng mở rộng chưa có endpoint backend riêng, nên phần này tạm dùng dữ liệu phiên trong frontend.
       </span>
     </div>
   );

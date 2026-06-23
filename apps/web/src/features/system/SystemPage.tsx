@@ -57,7 +57,6 @@ function MetricRow({
 export function SystemPage() {
   const activity = useStore((s) => s.activity);
   const clear = useStore((s) => s.clearActivity);
-  const mode = useStore((s) => s.mode);
   const [selected, setSelected] = useState<ActivityEntry | null>(null);
 
   const httpCount = activity.filter((e) => e.kind === 'http').length;
@@ -97,9 +96,7 @@ export function SystemPage() {
         subtitle="Theo dõi trạng thái ứng dụng, API, hạ tầng và cơ sở dữ liệu."
         actions={
           <>
-            <Badge tone={mode === 'live' ? 'violet' : 'slate'}>
-              {mode === 'live' ? 'Live · api-gateway thật' : 'Demo · mô phỏng'}
-            </Badge>
+            <Badge tone="violet">Gateway thật</Badge>
             <Button variant="outline" size="sm" onClick={clear}>
               <Trash2 className="h-3.5 w-3.5" /> Xóa nhật ký
             </Button>
@@ -120,7 +117,7 @@ export function SystemPage() {
           <CardBody>
             <MetricRow label="Frontend apps" value="4" hint="3000 system · 3001 customer · 3002 restaurant · 3003 shipper" />
             <MetricRow label="API success rate" value={pct(metrics.successfulHttp, httpCount)} hint={`${metrics.successfulHttp}/${httpCount} HTTP ok`} />
-            <MetricRow label="Độ trễ API trung bình" value={metrics.avgLatency ? `${metrics.avgLatency}ms` : '-'} hint="Tính từ request Live trong phiên hiện tại" />
+            <MetricRow label="Độ trễ API trung bình" value={metrics.avgLatency ? `${metrics.avgLatency}ms` : '-'} hint="Tính từ request gateway trong phiên hiện tại" />
           </CardBody>
         </Card>
 
@@ -153,7 +150,7 @@ export function SystemPage() {
 
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="App ports" value="3000-3003" tone="violet" icon={<Globe2 className="h-4 w-4" />} />
-        <Stat label="API ports" value="5000-5003" tone="sky" icon={<CircuitBoard className="h-4 w-4" />} />
+        <Stat label="API ports" value="5000-5004" tone="sky" icon={<CircuitBoard className="h-4 w-4" />} />
         <Stat label="Infra" value="Redis/RMQ" tone="orange" icon={<Boxes className="h-4 w-4" />} />
         <Stat label="Databases" value="2 PostgreSQL" tone="emerald" icon={<Database className="h-4 w-4" />} />
       </div>

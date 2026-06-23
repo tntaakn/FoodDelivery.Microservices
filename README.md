@@ -19,8 +19,7 @@ Vite.
   exposes owner-scoped order APIs.
 - React frontend split by role/app: system tracking on 3000, customer on 3001,
   restaurant on 3002, and shipper on 3003.
-- Hybrid web data mode: Demo uses an in-browser mock backend, Live calls the
-  real API Gateway for implemented endpoints.
+- Frontend apps always call the local API Gateway for implemented endpoints.
 
 ## Tech Stack
 
@@ -82,10 +81,11 @@ pnpm --filter @food-delivery/web dev:shipper
 
 Open `http://localhost:3000`, `:3001`, `:3002`, or `:3003` depending on the app.
 
-For Live mode in any frontend app, open Settings and use:
+In any frontend app, open Settings and use:
 
 - Gateway URL: `http://localhost:5000`
-- JWT secret: `dev-only-secret-change-me-2026`
+- JWT secret: `dev-only-secret-change-me-2026` unless you changed the gateway
+  secret
 
 The frontend signs demo JWTs in the browser because the project does not have a
 real auth service yet.

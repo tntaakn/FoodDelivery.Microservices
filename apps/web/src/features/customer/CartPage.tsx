@@ -1,5 +1,5 @@
-import { ShoppingCart, Store, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { Banknote, CreditCard, ShoppingCart, Store, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Button,
@@ -15,12 +15,15 @@ import {
 import { formatVnd } from '@/lib/money';
 import { isApiError } from '@/services/context';
 import { useStore } from '@/store/useStore';
-import type { CartView } from '@/lib/types';
+import { PaymentMethod } from '@/lib/types';
+import type { CartView, OrderSummaryView, PaymentMethod as PaymentMethodT } from '@/lib/types';
+
+const CHECKOUT_ORDER_POLL_ATTEMPTS = 10;
+const CHECKOUT_ORDER_POLL_MS = 700;
 
 export function CartPage() {
   const client = useStore((s) => s.client);
   const toast = useStore((s) => s.toast);
-  const mode = useStore((s) => s.mode);
   const refreshCart = useStore((s) => s.refreshCart);
   const setCart = useStore((s) => s.setCart);
   const navigate = useNavigate();
@@ -29,6 +32,7 @@ export function CartPage() {
   const [loading, setLoading] = useState(true);
   const [address, setAddress] = useState('');
   const [addressError, setAddressError] = useState<string | undefined>();
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodT>(PaymentMethod.COD);
   const [checkingOut, setCheckingOut] = useState(false);
   const [busyItem, setBusyItem] = useState<string | null>(null);
   const [clearing, setClearing] = useState(false);
@@ -55,7 +59,7 @@ export function CartPage() {
 
   useEffect(() => {
     void load();
-  }, [load, mode]);
+  }, [load]);
 
   const removeItem = async (menuItemId: string) => {
     setBusyItem(menuItemId);
@@ -84,6 +88,19 @@ export function CartPage() {
     }
   };
 
+  const waitForCheckoutOrder = useCallback(
+    async (cartId: string, needsPaymentUrl: boolean): Promise<OrderSummaryView | null> => {
+      for (let attempt = 0; attempt < CHECKOUT_ORDER_POLL_ATTEMPTS; attempt += 1) {
+        const orders = await client.listOrders();
+        const order = orders.find((o) => o.cartId === cartId);
+        if (order && (!needsPaymentUrl || order.paymentUrl)) return order;
+        await sleep(CHECKOUT_ORDER_POLL_MS);
+      }
+      return null;
+    },
+    [client],
+  );
+
   const checkout = async () => {
     if (!address.trim()) {
       setAddressError('Vui lòng nhập địa chỉ giao hàng.');
@@ -92,11 +109,27 @@ export function CartPage() {
     setAddressError(undefined);
     setCheckingOut(true);
     try {
-      const res = await client.checkout(address.trim());
+      const res = await client.checkout(address.trim(), paymentMethod);
       await refreshCart();
       setLocalCart({ restaurantId: null, items: [], totalMinor: 0 });
+      const order = await waitForCheckoutOrder(
+        res.cartId,
+        res.paymentMethod === PaymentMethod.VNPAY,
+      );
+
+      if (res.paymentMethod === PaymentMethod.VNPAY) {
+        if (order?.paymentUrl) {
+          toast('info', 'Đang chuyển sang VNPay...');
+          window.location.assign(order.paymentUrl);
+          return;
+        }
+        toast('info', 'Đơn đã tạo, đường dẫn VNPay sẽ sẵn sàng trong giây lát.');
+        navigate(order ? `/customer/orders/${order.id}` : '/customer/orders');
+        return;
+      }
+
       toast('success', 'Đặt hàng thành công!');
-      navigate(res.orderId ? `/customer/orders/${res.orderId}` : '/customer/orders');
+      navigate(order ? `/customer/orders/${order.id}` : '/customer/orders');
     } catch (e) {
       if (isApiError(e)) toast('error', e.message);
       else toast('error', 'Có lỗi xảy ra');
@@ -198,6 +231,23 @@ export function CartPage() {
                   />
                 </Field>
 
+                <Field label="Phương thức thanh toán" required>
+                  <div className="grid grid-cols-2 gap-2">
+                    <PaymentOption
+                      active={paymentMethod === PaymentMethod.COD}
+                      icon={<Banknote className="h-4 w-4" />}
+                      label="COD"
+                      onClick={() => setPaymentMethod(PaymentMethod.COD)}
+                    />
+                    <PaymentOption
+                      active={paymentMethod === PaymentMethod.VNPAY}
+                      icon={<CreditCard className="h-4 w-4" />}
+                      label="VNPay"
+                      onClick={() => setPaymentMethod(PaymentMethod.VNPAY)}
+                    />
+                  </div>
+                </Field>
+
                 <Button block loading={checkingOut} onClick={checkout}>
                   Đặt hàng
                 </Button>
@@ -208,4 +258,37 @@ export function CartPage() {
       )}
     </div>
   );
+}
+
+function PaymentOption({
+  active,
+  icon,
+  label,
+  onClick,
+}: {
+  active: boolean;
+  icon: ReactNode;
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={[
+        'flex h-11 items-center justify-center gap-2 rounded-xl border text-sm font-medium transition-colors',
+        active
+          ? 'border-brand-500 bg-brand-50 text-brand-700'
+          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50',
+      ].join(' ')}
+    >
+      {icon}
+      {label}
+    </button>
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
 }

@@ -77,7 +77,7 @@ export const ALL_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
 };
 
 /**
- * Demo-only role authorization for driving the state machine (the real backend
+ * Frontend-only role authorization for driving the state machine (the real backend
  * does NOT role-gate update-status yet — see CONTEXT.md follow-ups). This models
  * the intended hand-off: customer orders → restaurant confirms (COOKING) →
  * shipper picks up (DELIVERING) → shipper delivers (COMPLETED).
@@ -205,7 +205,8 @@ export const SERVICE_NODES: ServiceNode[] = [
   { id: 'restaurant', label: 'restaurant-service', kind: 'service', port: '5001', lane: 2, tone: 'emerald', note: 'Nhà hàng / Menu / Món (Postgres).' },
   { id: 'cart', label: 'cart-service', kind: 'service', port: '5002', lane: 2, tone: 'brand', note: 'Giỏ hàng (Redis) + phát cart.checkout.' },
   { id: 'order', label: 'order-service', kind: 'service', port: '5003', lane: 2, tone: 'amber', note: 'Đơn hàng (Postgres) + hứng cart.checkout.' },
-  { id: 'rabbitmq', label: 'RabbitMQ', kind: 'broker', port: '5673', lane: 3, tone: 'orange', note: 'Message broker (cart_checkout_queue).' },
+  { id: 'payment', label: 'payment-service', kind: 'service', port: '5004', lane: 2, tone: 'sky', note: 'VNPay URL/IPN + phát payment.completed.' },
+  { id: 'rabbitmq', label: 'RabbitMQ', kind: 'broker', port: '5673', lane: 3, tone: 'orange', note: 'Message broker (checkout/payment queues).' },
   { id: 'redis', label: 'Redis', kind: 'cache', port: '6380', lane: 3, tone: 'rose', note: 'Cache giỏ hàng (TTL 24h).' },
   { id: 'restaurant-db', label: 'restaurant-db', kind: 'db', port: '5431', lane: 3, tone: 'emerald', note: 'Postgres của restaurant-service.' },
   { id: 'order-db', label: 'order-db', kind: 'db', port: '5532', lane: 3, tone: 'amber', note: 'Postgres của order-service.' },
@@ -214,17 +215,19 @@ export const SERVICE_NODES: ServiceNode[] = [
 /** Routing keys / queues on the broker (mirror @food-delivery/shared-events). */
 export const EVENT_PATTERNS = {
   CART_CHECKOUT: 'cart.checkout',
+  PAYMENT_COMPLETED: 'payment.completed',
   ORDER_CREATED: 'order.created',
   MENU_ITEM_UPDATED: 'menu.item.updated',
 } as const;
 
 export const CART_CHECKOUT_QUEUE = 'cart_checkout_queue';
+export const PAYMENT_COMPLETED_QUEUE = 'payment_completed_queue';
 
 /* ───────────────────────── Config defaults ─────────────────────────────── */
 
 export const DEFAULT_GATEWAY_URL = 'http://localhost:5000';
-/** Matches apps/api-gateway/.env.example placeholder; user overrides in Settings. */
-export const DEFAULT_JWT_SECRET = 'replace-with-a-long-random-secret';
+/** Dev-only local compose secret; user can override in Settings for other environments. */
+export const DEFAULT_JWT_SECRET = 'dev-only-secret-change-me-2026';
 
 export const LS_KEYS = {
   settings: 'foodflow.settings.v1',

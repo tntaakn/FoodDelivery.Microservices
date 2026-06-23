@@ -1,4 +1,4 @@
-import { OrderStatus } from '@food-delivery/shared-types';
+import { OrderStatus, PaymentMethod } from '@food-delivery/shared-types';
 import type {
   Order as OrderRow,
   OrderItem as OrderItemRow,
@@ -21,6 +21,8 @@ export class OrderMapper {
       // Prisma's enum and the shared-types enum share identical string values;
       // index the shared enum by the row's value to map without an unsafe cast.
       status: OrderStatus[row.status],
+      paymentMethod: PaymentMethod[row.paymentMethod],
+      paymentUrl: row.paymentUrl,
       totalMinor: row.totalMinor,
       // Rehydrate (no invariant re-checks): persisted lines are already valid,
       // and re-running creation rules would couple loading to the CURRENT rules.
@@ -44,6 +46,8 @@ export class OrderMapper {
       restaurantId: order.restaurantId,
       deliveryAddress: order.deliveryAddress,
       status: order.status,
+      paymentMethod: order.paymentMethod,
+      paymentUrl: order.paymentUrl,
       totalMinor: order.totalMinor,
       items: {
         create: order.items.map((item) => ({

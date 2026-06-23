@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { DEFAULT_GATEWAY_URL, DEFAULT_JWT_SECRET, LS_KEYS } from '@/lib/constants';
 import { nextSeq } from '@/lib/ids';
-import type { AuthUser, CartView, DataSourceMode } from '@/lib/types';
+import type { AuthUser, CartView } from '@/lib/types';
 import { ApiClient } from '@/services/apiClient';
 import type { ApiRuntime } from '@/services/context';
 import { type ActivityEntry, type ActivityInput, makeEntry, type ServiceStatus } from '@/services/eventLog';
@@ -18,7 +18,6 @@ const ACTIVITY_CAP = 250;
 
 interface StoreState {
   /* settings */
-  mode: DataSourceMode;
   gatewayUrl: string;
   jwtSecret: string;
 
@@ -41,7 +40,6 @@ interface StoreState {
   client: ApiClient;
 
   /* actions */
-  setMode: (mode: DataSourceMode) => void;
   setGatewayUrl: (url: string) => void;
   setJwtSecret: (secret: string) => void;
   login: (user: AuthUser) => void;
@@ -52,16 +50,14 @@ interface StoreState {
   dismissToast: (id: string) => void;
   setCart: (cart: CartView | null) => void;
   refreshCart: () => Promise<void>;
-  resetDemo: () => void;
 }
 
 export const useStore = create<StoreState>()(
   persist(
     (set, get) => {
       // The runtime reads fresh state via get() so the single ApiClient instance
-      // always sees the current mode/auth/settings, and writes through actions.
+      // always sees the current auth/settings, and writes through actions.
       const rt: ApiRuntime = {
-        getMode: () => get().mode,
         getGatewayUrl: () => get().gatewayUrl,
         getJwtSecret: () => get().jwtSecret,
         getAuth: () => get().auth,
@@ -74,7 +70,6 @@ export const useStore = create<StoreState>()(
       const client = new ApiClient(rt);
 
       return {
-        mode: 'mock',
         gatewayUrl: import.meta.env.VITE_GATEWAY_URL ?? DEFAULT_GATEWAY_URL,
         jwtSecret: DEFAULT_JWT_SECRET,
         auth: null,
@@ -86,7 +81,6 @@ export const useStore = create<StoreState>()(
         cart: null,
         client,
 
-        setMode: (mode) => set({ mode }),
         setGatewayUrl: (gatewayUrl) => set({ gatewayUrl }),
         setJwtSecret: (jwtSecret) => set({ jwtSecret }),
 
@@ -115,17 +109,23 @@ export const useStore = create<StoreState>()(
           }
         },
 
-        resetDemo: () => {
-          get().client.resetDemoData();
-          set({ cart: null });
-          get().toast('info', 'Đã nạp lại dữ liệu demo.');
-        },
       };
     },
     {
       name: LS_KEYS.settings,
+      merge: (persisted, current) => {
+        const persistedState = (persisted ?? {}) as Partial<StoreState> & { mode?: unknown };
+        const { mode: _oldMode, ...rest } = persistedState;
+        return {
+          ...current,
+          ...rest,
+          jwtSecret:
+            !rest.jwtSecret || rest.jwtSecret === 'replace-with-a-long-random-secret'
+              ? DEFAULT_JWT_SECRET
+              : rest.jwtSecret,
+        };
+      },
       partialize: (s) => ({
-        mode: s.mode,
         gatewayUrl: s.gatewayUrl,
         jwtSecret: s.jwtSecret,
         auth: s.auth,
@@ -139,5 +139,4 @@ export const useStore = create<StoreState>()(
 
 export const useClient = () => useStore((s) => s.client);
 export const useAuth = () => useStore((s) => s.auth);
-export const useMode = () => useStore((s) => s.mode);
 export const useToastApi = () => useStore((s) => s.toast);

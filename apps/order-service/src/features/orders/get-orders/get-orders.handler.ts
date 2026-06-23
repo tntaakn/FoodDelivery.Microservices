@@ -1,4 +1,4 @@
-import { OrderStatus } from '@food-delivery/shared-types';
+import { OrderStatus, PaymentMethod } from '@food-delivery/shared-types';
 import { type IQueryHandler, QueryHandler } from '@nestjs/cqrs';
 import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
 import { GetOrdersQuery } from './get-orders.query';
@@ -6,8 +6,11 @@ import { GetOrdersQuery } from './get-orders.query';
 /** Read model: an order summary for the customer's order list. */
 export interface OrderSummaryView {
   id: string;
+  cartId: string;
   restaurantId: string;
   status: OrderStatus;
+  paymentMethod: PaymentMethod;
+  paymentUrl: string | null;
   totalMinor: number;
   deliveryAddress: string;
   itemCount: number;
@@ -28,8 +31,11 @@ export class GetOrdersHandler implements IQueryHandler<GetOrdersQuery, OrderSumm
       where: { customerId: query.customerId },
       select: {
         id: true,
+        cartId: true,
         restaurantId: true,
         status: true,
+        paymentMethod: true,
+        paymentUrl: true,
         totalMinor: true,
         deliveryAddress: true,
         createdAt: true,
@@ -40,8 +46,11 @@ export class GetOrdersHandler implements IQueryHandler<GetOrdersQuery, OrderSumm
 
     return rows.map((row) => ({
       id: row.id,
+      cartId: row.cartId,
       restaurantId: row.restaurantId,
       status: OrderStatus[row.status],
+      paymentMethod: PaymentMethod[row.paymentMethod],
+      paymentUrl: row.paymentUrl,
       totalMinor: row.totalMinor,
       deliveryAddress: row.deliveryAddress,
       itemCount: row._count.items,

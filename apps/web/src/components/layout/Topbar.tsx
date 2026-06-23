@@ -2,40 +2,11 @@ import { Activity, LogOut, Menu, Settings, ShoppingCart } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { APP_FLAVOR, APP_META, ROLE_META } from '@/lib/constants';
-import type { DataSourceMode } from '@/lib/types';
-import { cn } from '@/lib/cn';
 import { initials } from '@/lib/format';
 import { useStore } from '@/store/useStore';
 import { Badge } from '@/components/ui';
 import { SettingsModal } from '@/features/settings/SettingsModal';
 import { ROLE_ICON, roleFromPath } from './role-icons';
-
-function ModeToggle() {
-  const mode = useStore((s) => s.mode);
-  const setMode = useStore((s) => s.setMode);
-  const toast = useStore((s) => s.toast);
-  const choose = (m: DataSourceMode) => {
-    if (m === mode) return;
-    setMode(m);
-    toast('info', m === 'live' ? 'Live — cần gateway đang chạy.' : 'Demo — mô phỏng trong trình duyệt.');
-  };
-  return (
-    <div className="flex rounded-lg bg-slate-100 p-0.5 text-xs font-medium">
-      {(['mock', 'live'] as DataSourceMode[]).map((m) => (
-        <button
-          key={m}
-          onClick={() => choose(m)}
-          className={cn(
-            'rounded-md px-2.5 py-1 transition-colors',
-            mode === m ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700',
-          )}
-        >
-          {m === 'mock' ? 'Demo' : 'Live'}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 export function Topbar({
   onToggleSidebar,
@@ -76,8 +47,6 @@ export function Topbar({
       </div>
 
       <div className="ml-auto flex items-center gap-2">
-        <ModeToggle />
-
         {isCustomer && (
           <Link
             to="/customer/cart"

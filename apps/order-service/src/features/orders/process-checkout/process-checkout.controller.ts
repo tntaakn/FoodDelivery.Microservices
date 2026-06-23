@@ -1,4 +1,4 @@
-import { Controller, Logger } from '@nestjs/common';
+import { Controller, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { CommandBus } from '@nestjs/cqrs';
 import {
   Ctx,
@@ -97,7 +97,8 @@ export class ProcessCheckoutController {
     // attempt against a recovered DB can plausibly succeed.
     if (
       error instanceof Prisma.PrismaClientInitializationError ||
-      error instanceof Prisma.PrismaClientRustPanicError
+      error instanceof Prisma.PrismaClientRustPanicError ||
+      error instanceof ServiceUnavailableException
     ) {
       return true;
     }

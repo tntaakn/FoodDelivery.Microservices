@@ -2,9 +2,8 @@
  * Type surface for the demo UI.
  *
  * The READ/WRITE contract types below mirror the real backend EXACTLY (see each
- * service's handlers/DTOs) so "Live" mode (real api-gateway) and "Demo" mode
- * (in-browser mock) are interchangeable. The "extended" types at the bottom are
- * demo-only concepts the backend does not implement yet (shipper, reviews,
+ * service's handlers/DTOs). The "extended" types at the bottom are frontend-only
+ * concepts the backend does not implement yet (shipper, reviews,
  * cross-role order views) — they power the unbuilt features.
  */
 
@@ -18,6 +17,12 @@ export const OrderStatus = {
   CANCELLED: 'CANCELLED',
 } as const;
 export type OrderStatus = (typeof OrderStatus)[keyof typeof OrderStatus];
+
+export const PaymentMethod = {
+  COD: 'COD',
+  VNPAY: 'VNPAY',
+} as const;
+export type PaymentMethod = (typeof PaymentMethod)[keyof typeof PaymentMethod];
 
 /* ───────────────────────── restaurant-service ──────────────────────────── */
 
@@ -92,6 +97,7 @@ export interface AddItemToCartDto {
 }
 export interface CheckoutCartDto {
   deliveryAddress: string;
+  paymentMethod: PaymentMethod;
 }
 
 /* ───────────────────────── order-service ───────────────────────────────── */
@@ -99,8 +105,11 @@ export interface CheckoutCartDto {
 /** GET /api/v1/orders (caller-scoped). */
 export interface OrderSummaryView {
   id: string;
+  cartId: string;
   restaurantId: string;
   status: OrderStatus;
+  paymentMethod: PaymentMethod;
+  paymentUrl: string | null;
   totalMinor: number;
   deliveryAddress: string;
   itemCount: number;
@@ -120,6 +129,8 @@ export interface OrderDetailView {
   cartId: string;
   restaurantId: string;
   status: OrderStatus;
+  paymentMethod: PaymentMethod;
+  paymentUrl: string | null;
   totalMinor: number;
   deliveryAddress: string;
   items: OrderItemView[];
@@ -131,7 +142,7 @@ export interface UpdateStatusDto {
   status: OrderStatus;
 }
 
-/* ───────────────────────── Demo-only extended types ────────────────────── */
+/* ───────────────────────── Frontend-only extended types ────────────────── */
 
 export type Role = 'admin' | 'customer' | 'restaurant' | 'shipper';
 export type AppFlavor = 'system' | 'customer' | 'restaurant' | 'shipper';
@@ -143,9 +154,6 @@ export interface AuthUser {
   email?: string;
   roles: Role[];
 }
-
-/** Data origin for a given operation. */
-export type DataSourceMode = 'live' | 'mock';
 
 /**
  * A cross-role order view enriched with names + delivery assignment. The real

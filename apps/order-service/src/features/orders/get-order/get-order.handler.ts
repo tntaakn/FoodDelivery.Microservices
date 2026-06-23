@@ -1,4 +1,4 @@
-import { OrderStatus } from '@food-delivery/shared-types';
+import { OrderStatus, PaymentMethod } from '@food-delivery/shared-types';
 import { NotFoundException } from '@nestjs/common';
 import { type IQueryHandler, QueryHandler } from '@nestjs/cqrs';
 import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
@@ -17,6 +17,8 @@ export interface OrderDetailView {
   cartId: string;
   restaurantId: string;
   status: OrderStatus;
+  paymentMethod: PaymentMethod;
+  paymentUrl: string | null;
   totalMinor: number;
   deliveryAddress: string;
   items: OrderItemView[];
@@ -41,6 +43,8 @@ export class GetOrderHandler implements IQueryHandler<GetOrderQuery, OrderDetail
         cartId: true,
         restaurantId: true,
         status: true,
+        paymentMethod: true,
+        paymentUrl: true,
         totalMinor: true,
         deliveryAddress: true,
         createdAt: true,
@@ -55,6 +59,10 @@ export class GetOrderHandler implements IQueryHandler<GetOrderQuery, OrderDetail
       throw new NotFoundException(`Không tìm thấy đơn hàng '${query.orderId}'.`);
     }
 
-    return { ...row, status: OrderStatus[row.status] };
+    return {
+      ...row,
+      status: OrderStatus[row.status],
+      paymentMethod: PaymentMethod[row.paymentMethod],
+    };
   }
 }

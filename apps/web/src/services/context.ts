@@ -1,4 +1,4 @@
-import type { ApiError, AuthUser, DataSourceMode } from '@/lib/types';
+import type { ApiError, AuthUser } from '@/lib/types';
 import type { ActivityInput, ServiceStatus } from './eventLog';
 
 /**
@@ -6,7 +6,6 @@ import type { ActivityInput, ServiceStatus } from './eventLog';
  * getters + sinks so a single client instance always reads fresh store state.
  */
 export interface ApiRuntime {
-  getMode(): DataSourceMode;
   getGatewayUrl(): string;
   getJwtSecret(): string;
   getAuth(): AuthUser | null;
@@ -15,7 +14,7 @@ export interface ApiRuntime {
   setServiceStatus(id: string, status: ServiceStatus): void;
 }
 
-/** Construct a typed ApiError (thrown by both the real and mock clients). */
+/** Construct a typed ApiError. */
 export function apiError(status: number, error: string, message: string): ApiError {
   return { status, error, message };
 }

@@ -6,6 +6,7 @@ import {
   type CreateRestaurantDto,
   type MenuView,
   type OrderDetailView,
+  type PaymentMethod,
   type OrderStatus,
   type OrderSummaryView,
   type RestaurantListItem,
@@ -26,13 +27,15 @@ interface RequestOptions {
 function serviceFor(path: string): string {
   if (path.startsWith('/api/v1/cart')) return 'cart';
   if (path.startsWith('/api/v1/orders')) return 'order';
+  if (path.startsWith('/api/v1/payments')) return 'payment';
   return 'restaurant';
 }
 
 /**
- * Talks to the REAL api-gateway (Live mode). Only covers the endpoints the
+ * Talks to the real api-gateway. Only covers the endpoints the
  * backend actually implements. Extended features (shipper boards, reviews,
- * cross-role order lists) are NOT here — the facade routes those to the mock.
+ * cross-role order lists) are NOT here — the facade routes those to the
+ * frontend-only extension layer.
  */
 export class RealClient {
   constructor(private readonly rt: ApiRuntime) {}
@@ -44,7 +47,7 @@ export class RealClient {
 
     if (auth) {
       const user = this.rt.getAuth();
-      if (!user) throw apiError(401, 'Unauthorized', 'Cần đăng nhập (chế độ Live cần JWT).');
+      if (!user) throw apiError(401, 'Unauthorized', 'Cần đăng nhập để ký JWT.');
       try {
         const token = await signJwtHS256(
           { sub: user.sub, email: user.email, roles: user.roles },
@@ -76,7 +79,6 @@ export class RealClient {
         path,
         label: `${method} ${path}`,
         ok: false,
-        mode: 'live',
         durationMs,
         detail: `Không kết nối được gateway (${(e as Error).message}). Đã bật service chưa?`,
       });
@@ -97,7 +99,6 @@ export class RealClient {
       label: `${method} ${path}`,
       status: res.status,
       ok: res.ok,
-      mode: 'live',
       durationMs,
       detail: auth ? 'Authorization: Bearer <JWT HS256>' : 'public',
       payload: parsed,
@@ -112,7 +113,6 @@ export class RealClient {
       target: svc,
       label: `proxy → ${svc}-service`,
       ok: res.ok,
-      mode: 'live',
       status: res.status,
     });
 
@@ -164,9 +164,17 @@ export class RealClient {
   clearCart() {
     return this.request<CartView>({ method: 'DELETE', path: '/api/v1/cart', auth: true });
   }
-  /** Checkout returns 202 with no body in the real service. */
-  async checkout(deliveryAddress: string): Promise<void> {
-    await this.request<void>({ method: 'POST', path: '/api/v1/cart/checkout', body: { deliveryAddress }, auth: true });
+  checkout(deliveryAddress: string, paymentMethod: PaymentMethod) {
+    return this.request<{
+      cartId: string;
+      paymentMethod: PaymentMethod;
+      status: 'CHECKOUT_INITIATED';
+    }>({
+      method: 'POST',
+      path: '/api/v1/cart/checkout',
+      body: { deliveryAddress, paymentMethod },
+      auth: true,
+    });
   }
 
   /* order-service */

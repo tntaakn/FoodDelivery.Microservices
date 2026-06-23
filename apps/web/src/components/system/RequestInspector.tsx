@@ -35,9 +35,6 @@ export function RequestInspector({ entry }: { entry: ActivityEntry | null }) {
         {entry.status != null && (
           <Badge tone={entry.ok ? 'emerald' : 'rose'}>{entry.status}</Badge>
         )}
-        <Badge tone={entry.mode === 'live' ? 'violet' : 'slate'}>
-          {entry.mode === 'live' ? 'Live' : 'Demo'}
-        </Badge>
       </div>
 
       <div className="rounded-xl border border-slate-100 bg-slate-50/60 px-3 py-1.5">

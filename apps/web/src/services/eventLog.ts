@@ -1,5 +1,4 @@
 import { nextSeq } from '@/lib/ids';
-import type { DataSourceMode } from '@/lib/types';
 
 /**
  * The activity log is the heart of the "highlight phản hồi từ hệ thống đến các
@@ -23,13 +22,11 @@ export interface ActivityInput {
   target: string; // ServiceNode id
   label: string; // short human summary
   ok: boolean;
-  mode: DataSourceMode;
   detail?: string;
   method?: string;
   path?: string;
   status?: number; // HTTP status code
   durationMs?: number;
-  /** Request/response/event snapshot shown in the inspector. */
   payload?: unknown;
 }
 

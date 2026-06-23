@@ -20,6 +20,11 @@ enum OrderStatus {
   CANCELLED
 }
 
+enum PaymentMethod {
+  COD
+  VNPAY
+}
+
 model Order {
   id           String      @id @default(uuid())
   // The originating cart. UNIQUE = the BUSINESS idempotency key: a second publish
@@ -31,6 +36,8 @@ model Order {
   // Where the order is delivered (carried on the CartCheckoutEvent).
   deliveryAddress String
   status       OrderStatus @default(PENDING)
+  paymentMethod PaymentMethod @default(COD)
+  paymentUrl  String?
   // Total stored in minor units (integer VND) to avoid floating-point money bugs.
   totalMinor   Int
   items        OrderItem[]

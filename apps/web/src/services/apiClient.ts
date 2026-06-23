@@ -6,6 +6,7 @@ import {
   type CreateRestaurantDto,
   type MenuView,
   type OrderDetailView,
+  type PaymentMethod,
   type OrderStatus,
   type OrderSummaryView,
   type RestaurantListItem,
@@ -16,17 +17,15 @@ import { MockBackend } from './mockBackend';
 import { RealClient } from './realClient';
 
 export interface CheckoutResult {
-  accepted: true;
-  /** Present in Demo mode; undefined in Live mode (the real service returns 202). */
-  orderId?: string;
+  cartId: string;
+  paymentMethod: PaymentMethod;
+  status: 'CHECKOUT_INITIATED';
 }
 
 /**
- * The single data entry point used by every screen. Per method it routes to the
- * real api-gateway (Live mode) or the in-browser simulation (Demo mode). The
- * "extended" methods (shipper/restaurant boards, reviews, availability toggle)
- * have NO real endpoint, so they ALWAYS use the simulated session ledger — this
- * is exactly the hybrid the user picked.
+ * The single data entry point used by every screen. Built backend endpoints
+ * always go through the real api-gateway. Extended methods with no backend
+ * endpoint yet use the simulated session ledger.
  */
 export class ApiClient {
   readonly mock: MockBackend;
@@ -35,10 +34,6 @@ export class ApiClient {
   constructor(private readonly rt: ApiRuntime) {
     this.mock = new MockBackend(rt);
     this.real = new RealClient(rt);
-  }
-
-  private get live(): boolean {
-    return this.rt.getMode() === 'live';
   }
 
   private requireUser(): { sub: string; name: string } {
@@ -50,69 +45,53 @@ export class ApiClient {
   /* ── restaurant-service (built) ───────────────────────────────────────── */
 
   listRestaurants(): Promise<RestaurantListItem[]> {
-    return this.live ? this.real.listRestaurants() : this.mock.listRestaurants();
+    return this.real.listRestaurants();
   }
   getMenus(restaurantId: string): Promise<MenuView[]> {
-    return this.live ? this.real.getMenus(restaurantId) : this.mock.getMenus(restaurantId);
+    return this.real.getMenus(restaurantId);
   }
   createRestaurant(dto: CreateRestaurantDto): Promise<{ id: string }> {
-    return this.live ? this.real.createRestaurant(dto) : this.mock.createRestaurant(dto);
+    return this.real.createRestaurant(dto);
   }
   createMenu(restaurantId: string, dto: CreateMenuDto): Promise<{ id: string }> {
-    return this.live ? this.real.createMenu(restaurantId, dto) : this.mock.createMenu(restaurantId, dto);
+    return this.real.createMenu(restaurantId, dto);
   }
   createMenuItem(restaurantId: string, menuId: string, dto: CreateMenuItemDto): Promise<{ id: string }> {
-    return this.live
-      ? this.real.createMenuItem(restaurantId, menuId, dto)
-      : this.mock.createMenuItem(restaurantId, menuId, dto);
+    return this.real.createMenuItem(restaurantId, menuId, dto);
   }
   updateMenuItemPrice(restaurantId: string, menuId: string, itemId: string, priceMinor: number): Promise<{ id: string }> {
-    return this.live
-      ? this.real.updateMenuItemPrice(restaurantId, menuId, itemId, priceMinor)
-      : this.mock.updateMenuItemPrice(restaurantId, menuId, itemId, priceMinor);
+    return this.real.updateMenuItemPrice(restaurantId, menuId, itemId, priceMinor);
   }
 
   /* ── cart-service (built) ─────────────────────────────────────────────── */
 
   getCart(): Promise<CartView> {
-    return this.live ? this.real.getCart() : this.mock.getCart(this.requireUser().sub);
+    return this.real.getCart();
   }
   addItemToCart(restaurantId: string, menuItemId: string, quantity: number): Promise<CartView> {
-    return this.live
-      ? this.real.addItemToCart(restaurantId, menuItemId, quantity)
-      : this.mock.addItemToCart(this.requireUser().sub, restaurantId, menuItemId, quantity);
+    return this.real.addItemToCart(restaurantId, menuItemId, quantity);
   }
   removeCartItem(menuItemId: string): Promise<CartView> {
-    return this.live ? this.real.removeCartItem(menuItemId) : this.mock.removeCartItem(this.requireUser().sub, menuItemId);
+    return this.real.removeCartItem(menuItemId);
   }
   clearCart(): Promise<CartView> {
-    return this.live ? this.real.clearCart() : this.mock.clearCart(this.requireUser().sub);
+    return this.real.clearCart();
   }
-  async checkout(deliveryAddress: string): Promise<CheckoutResult> {
-    if (this.live) {
-      await this.real.checkout(deliveryAddress);
-      return { accepted: true };
-    }
-    const user = this.requireUser();
-    const res = await this.mock.checkout(user.sub, user.name, deliveryAddress);
-    return { accepted: true, orderId: res.orderId };
+  checkout(deliveryAddress: string, paymentMethod: PaymentMethod): Promise<CheckoutResult> {
+    return this.real.checkout(deliveryAddress, paymentMethod);
   }
 
   /* ── order-service (built) ────────────────────────────────────────────── */
 
   listOrders(): Promise<OrderSummaryView[]> {
-    return this.live ? this.real.listOrders() : this.mock.listOrders(this.requireUser().sub);
+    return this.real.listOrders();
   }
   getOrder(orderId: string): Promise<OrderDetailView> {
-    return this.live ? this.real.getOrder(orderId) : this.mock.getOrder(this.requireUser().sub, orderId);
+    return this.real.getOrder(orderId);
   }
   /** Customer-driven status change (e.g. cancel). Owner-scoped on the real backend. */
   async updateOrderStatus(orderId: string, status: OrderStatus): Promise<void> {
-    if (this.live) {
-      await this.real.updateOrderStatus(orderId, status);
-    } else {
-      await this.mock.updateOrderStatus(orderId, status);
-    }
+    await this.real.updateOrderStatus(orderId, status);
   }
 
   /* ── extended (always simulated — no real endpoint) ───────────────────── */
@@ -139,9 +118,5 @@ export class ApiClient {
   }
   async addReview(input: Omit<Review, 'id' | 'createdAt'>): Promise<Review> {
     return this.mock.addReview(input);
-  }
-
-  resetDemoData(): void {
-    this.mock.reset();
   }
 }

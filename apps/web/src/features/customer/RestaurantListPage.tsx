@@ -8,7 +8,6 @@ import type { RestaurantListItem } from '@/lib/types';
 
 export function RestaurantListPage() {
   const client = useStore((s) => s.client);
-  const mode = useStore((s) => s.mode);
   const toast = useStore((s) => s.toast);
 
   const [restaurants, setRestaurants] = useState<RestaurantListItem[]>([]);
@@ -30,7 +29,7 @@ export function RestaurantListPage() {
 
   useEffect(() => {
     void load();
-  }, [load, mode]);
+  }, [load]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

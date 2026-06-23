@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { BadRequestException, Logger } from '@nestjs/common';
 import { CommandHandler, type ICommandHandler } from '@nestjs/cqrs';
 import type { CartCheckoutEvent } from '@food-delivery/shared-events';
+import type { PaymentMethod } from '@food-delivery/shared-types';
 import { toMessage } from '../../../common/util/to-message';
 import { CartRepository } from '../../../domain/cart/cart.repository';
 import { CartEventPublisher } from '../../../infrastructure/messaging/cart-event.publisher';
@@ -13,6 +14,7 @@ export interface CheckoutResult {
   restaurantId: string;
   totalMinor: number;
   itemCount: number;
+  paymentMethod: PaymentMethod;
   status: 'CHECKOUT_INITIATED';
 }
 
@@ -45,6 +47,8 @@ export class CheckoutCartHandler
       items: cart.toLineItems(),
       totalMinor: cart.totalMinor, // server-authoritative (Bước 4.3)
       deliveryAddress: command.deliveryAddress,
+      paymentMethod: command.paymentMethod,
+      customerIp: command.customerIp,
       occurredAt: new Date().toISOString(),
     };
 
@@ -72,6 +76,7 @@ export class CheckoutCartHandler
       restaurantId,
       totalMinor: event.totalMinor,
       itemCount: event.items.length,
+      paymentMethod: event.paymentMethod,
       status: 'CHECKOUT_INITIATED',
     };
   }

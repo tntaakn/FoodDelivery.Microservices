@@ -16,14 +16,13 @@ import { OrderStatus } from '@/lib/types';
 import { isApiError } from '@/services/context';
 import { useStore } from '@/store/useStore';
 import type { AdminOrderView } from '@/lib/types';
-import { itemsSummary, LiveModeNote, MockRoute } from './shared';
+import { itemsSummary, MockRoute, ShipperBackendNote } from './shared';
 
 const POLL_MS = 5000;
 
 export function ActiveDeliveriesPage() {
   const client = useStore((s) => s.client);
   const auth = useStore((s) => s.auth);
-  const mode = useStore((s) => s.mode);
   const toast = useStore((s) => s.toast);
 
   const [orders, setOrders] = useState<AdminOrderView[]>([]);
@@ -58,7 +57,7 @@ export function ActiveDeliveriesPage() {
       aliveRef.current = false;
       window.clearInterval(id);
     };
-  }, [load, mode]);
+  }, [load]);
 
   const mine = useMemo(
     () => orders.filter((o) => o.status === 'DELIVERING' && o.assignedShipperId === auth?.sub),
@@ -88,7 +87,7 @@ export function ActiveDeliveriesPage() {
         subtitle="Các đơn bạn đang trên đường giao tới khách."
       />
 
-      {mode === 'live' && <LiveModeNote />}
+      <ShipperBackendNote />
 
       {loading ? (
         <LoadingBlock label="Đang tải đơn đang giao…" />

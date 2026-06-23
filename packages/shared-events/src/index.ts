@@ -18,11 +18,12 @@
  *   NOT protect against a publisher emitting two messages for one business
  *   action — for that, dedupe on the business key noted on each event.
  */
-import type { LineItem } from '@food-delivery/shared-types';
+import type { LineItem, PaymentMethod } from '@food-delivery/shared-types';
 
 /** Routing keys / patterns used on the message broker. */
 export const EVENT_PATTERNS = {
   CART_CHECKOUT: 'cart.checkout',
+  PAYMENT_COMPLETED: 'payment.completed',
   ORDER_CREATED: 'order.created',
   MENU_ITEM_UPDATED: 'menu.item.updated',
 } as const;
@@ -45,7 +46,29 @@ export interface CartCheckoutEvent {
   totalMinor: number;
   /** Where the order should be delivered. */
   deliveryAddress: string;
+  /** Payment method chosen by the customer at checkout. */
+  paymentMethod: PaymentMethod;
+  /** Best-effort client IP for payment providers that require it. */
+  customerIp?: string;
   /** ISO-8601 UTC timestamp set by the publisher. */
+  occurredAt: string;
+}
+
+/**
+ * Emitted by payment-service after a trusted payment provider callback confirms
+ * a successful payment. Consumed by order-service to release the order to COOKING.
+ */
+export interface PaymentCompletedEvent {
+  eventId: string;
+  orderId: string;
+  provider: 'VNPAY';
+  /** Amount confirmed by the provider, in integer VND. */
+  amountMinor: number;
+  providerTransactionId: string;
+  bankCode?: string;
+  /** Provider payment timestamp, when available, as ISO-8601 UTC. */
+  paidAt?: string;
+  /** ISO-8601 UTC timestamp set by payment-service. */
   occurredAt: string;
 }
 

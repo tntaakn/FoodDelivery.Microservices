@@ -1,18 +1,14 @@
 import { Bike, Info, MapPin, Store } from 'lucide-react';
 import type { AdminOrderView, OrderItemView } from '@/lib/types';
 
-/**
- * Shared helpers + cosmetic widgets for the shipper (driver) boards. The shipper
- * role has NO backend — everything here is purely simulated/decorative.
- */
+/** Shared helpers + cosmetic widgets for the shipper (driver) boards. */
 
-/** Live-mode banner shown on both shipper screens (extended, simulated feature). */
-export function LiveModeNote() {
+export function ShipperBackendNote() {
   return (
     <div className="mb-5 flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-800">
       <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-500" />
       <span>
-        Vai trò tài xế là tính năng mở rộng (chưa có ở backend) — luôn chạy dữ liệu mô phỏng.
+        Vai trò tài xế chưa có backend endpoint riêng, nên bảng này tạm dùng dữ liệu phiên trong frontend.
       </span>
     </div>
   );

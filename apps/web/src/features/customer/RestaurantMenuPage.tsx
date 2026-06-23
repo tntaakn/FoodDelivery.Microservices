@@ -99,7 +99,6 @@ function ReviewsSection({ restaurantId }: { restaurantId: string }) {
   const client = useStore((s) => s.client);
   const auth = useStore((s) => s.auth);
   const toast = useStore((s) => s.toast);
-  const mode = useStore((s) => s.mode);
 
   const [reviews, setReviews] = useState<Review[]>([]);
   const [loading, setLoading] = useState(true);
@@ -121,7 +120,7 @@ function ReviewsSection({ restaurantId }: { restaurantId: string }) {
 
   useEffect(() => {
     void load();
-  }, [load, mode]);
+  }, [load]);
 
   const { avg, count } = useMemo(() => {
     if (reviews.length === 0) return { avg: 0, count: 0 };
@@ -224,7 +223,6 @@ export function RestaurantMenuPage() {
   const { restaurantId } = useParams<{ restaurantId: string }>();
   const client = useStore((s) => s.client);
   const toast = useStore((s) => s.toast);
-  const mode = useStore((s) => s.mode);
 
   const [menus, setMenus] = useState<MenuView[]>([]);
   const [restaurant, setRestaurant] = useState<RestaurantListItem | null>(null);
@@ -250,7 +248,7 @@ export function RestaurantMenuPage() {
 
   useEffect(() => {
     void load();
-  }, [load, mode]);
+  }, [load]);
 
   const backLink = (
     <Link

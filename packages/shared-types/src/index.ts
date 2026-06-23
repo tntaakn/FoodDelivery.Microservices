@@ -23,6 +23,14 @@ export const OrderStatus = {
 
 export type OrderStatus = (typeof OrderStatus)[keyof typeof OrderStatus];
 
+/** Payment method chosen by the customer at checkout. */
+export const PaymentMethod = {
+  COD: 'COD',
+  VNPAY: 'VNPAY',
+} as const;
+
+export type PaymentMethod = (typeof PaymentMethod)[keyof typeof PaymentMethod];
+
 /** A line item shared between cart checkout and order creation. */
 export interface LineItem {
   menuItemId: string;

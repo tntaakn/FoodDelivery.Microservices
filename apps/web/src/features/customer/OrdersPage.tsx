@@ -33,7 +33,6 @@ const FILTERS: { key: Filter; label: string }[] = [
 export function OrdersPage() {
   const client = useStore((s) => s.client);
   const toast = useStore((s) => s.toast);
-  const mode = useStore((s) => s.mode);
 
   const [orders, setOrders] = useState<OrderSummaryView[]>([]);
   const [loading, setLoading] = useState(true);
@@ -53,7 +52,7 @@ export function OrdersPage() {
 
   useEffect(() => {
     void load();
-  }, [load, mode]);
+  }, [load]);
 
   const counts = useMemo(() => {
     const c: Record<Filter, number> = {

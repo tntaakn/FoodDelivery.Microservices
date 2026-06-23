@@ -63,6 +63,20 @@ async function bootstrap(): Promise<void> {
     },
   });
 
+  app.connectMicroservice<MicroserviceOptions>({
+    transport: Transport.RMQ,
+    options: {
+      urls: [config.getOrThrow<string>('RABBITMQ_URL')],
+      queue: config.get<string>(
+        'RABBITMQ_PAYMENT_COMPLETED_QUEUE',
+        'payment_completed_queue',
+      ),
+      queueOptions: { durable: true },
+      noAck: false,
+      prefetchCount: parseIntEnv(config.get<string>('RABBITMQ_PREFETCH'), 1),
+    },
+  });
+
   const port = config.get<number>('PORT') ?? 5003;
 
   // Bring up HTTP FIRST: app.listen() runs onModuleInit (Prisma connects) and
@@ -72,7 +86,7 @@ async function bootstrap(): Promise<void> {
   await app.startAllMicroservices();
 
   logger.log(`order-service listening on http://localhost:${port}`);
-  logger.log('order-service consuming CartCheckoutEvent from RabbitMQ.');
+  logger.log('order-service consuming CartCheckoutEvent and PaymentCompletedEvent from RabbitMQ.');
 }
 
 void bootstrap();

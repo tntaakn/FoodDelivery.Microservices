@@ -1,13 +1,12 @@
 import { Activity, ExternalLink, Trash2, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useStore } from '@/store/useStore';
-import { Badge, Button } from '@/components/ui';
+import { Button } from '@/components/ui';
 import { ActivityFeed } from './ActivityFeed';
 
 export function ActivityDock({ onClose }: { onClose: () => void }) {
   const activity = useStore((s) => s.activity);
   const clear = useStore((s) => s.clearActivity);
-  const mode = useStore((s) => s.mode);
 
   return (
     <aside className="flex h-full w-full flex-col border-l border-slate-200 bg-white">
@@ -15,9 +14,6 @@ export function ActivityDock({ onClose }: { onClose: () => void }) {
         <div className="flex items-center gap-2">
           <Activity className="h-4 w-4 text-brand-500" />
           <span className="text-sm font-semibold text-slate-800">Luồng hệ thống</span>
-          <Badge tone={mode === 'live' ? 'violet' : 'slate'}>
-            {mode === 'live' ? 'Live' : 'Demo'}
-          </Badge>
         </div>
         <button onClick={onClose} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 lg:hidden">
           <X className="h-4 w-4" />
