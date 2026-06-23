@@ -41,9 +41,4 @@ coverage/
 # Prisma generated client (if emitted outside node_modules)
 **/generated/
 
-# ----------------------------------------------------------------------------
-# Session context — local working notes, intentionally NOT committed
-# ----------------------------------------------------------------------------
-CONTEXT.md
-NOTE.md
-description.md
+
