@@ -43,7 +43,7 @@ async function bootstrap(): Promise<void> {
 
   // [CRITICAL] NO CORS here. The API gateway is the single browser-facing edge
   // and owns CORS; enabling it downstream causes duplicate
-  // Access-Control-Allow-Origin headers (the "dual-CORS" trap — see NOTE.md).
+  // Access-Control-Allow-Origin headers (the "dual-CORS" trap, see CONTEXT.md).
 
   const config = app.get(ConfigService);
 

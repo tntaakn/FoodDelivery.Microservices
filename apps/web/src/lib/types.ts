@@ -133,7 +133,8 @@ export interface UpdateStatusDto {
 
 /* ───────────────────────── Demo-only extended types ────────────────────── */
 
-export type Role = 'customer' | 'restaurant' | 'shipper';
+export type Role = 'admin' | 'customer' | 'restaurant' | 'shipper';
+export type AppFlavor = 'system' | 'customer' | 'restaurant' | 'shipper';
 
 /** The signed-in identity. `sub` becomes the JWT `sub` / `x-user-id`. */
 export interface AuthUser {

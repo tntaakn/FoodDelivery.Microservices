@@ -2,11 +2,13 @@ import {
   Bike,
   ClipboardList,
   Compass,
+  Gauge,
   ListOrdered,
   type LucideIcon,
   Network,
   PackageCheck,
   Receipt,
+  ShieldCheck,
   ShoppingCart,
   UtensilsCrossed,
 } from 'lucide-react';
@@ -25,6 +27,10 @@ export interface NavItem {
  * screens live at exactly these paths and the sidebar links here.
  */
 export const NAV: Record<Role, NavItem[]> = {
+  admin: [
+    { label: 'System Dashboard', to: '/system', icon: Gauge, end: true },
+    { label: 'Admin Dashboard', to: '/admin', icon: ShieldCheck },
+  ],
   customer: [
     { label: 'Khám phá', to: '/customer', icon: Compass, end: true },
     { label: 'Giỏ hàng', to: '/customer/cart', icon: ShoppingCart },

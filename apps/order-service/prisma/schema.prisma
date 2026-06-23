@@ -1,7 +1,7 @@
 // Order bounded context — Prisma schema.
 // Models reflect the domain aggregate (Order + OrderItem) plus the idempotency
 // ledger (ProcessedEvent) that makes the CartCheckoutEvent consumer safe against
-// RabbitMQ redeliveries (see CONTEXT.md "Giai đoạn 5").
+// RabbitMQ redeliveries (see CONTEXT.md "Order Service").
 
 generator client {
   provider = "prisma-client-js"

@@ -18,7 +18,7 @@ async function bootstrap(): Promise<void> {
   const config = app.get(ConfigService);
 
   // [CRITICAL] CORS lives ONLY here at the gateway — the single browser-facing
-  // edge. Downstream microservices MUST keep CORS OFF (see NOTE.md "dual-CORS"),
+  // edge. Downstream microservices MUST keep CORS OFF (see CONTEXT.md "API Gateway"),
   // otherwise the browser sees duplicate Access-Control-Allow-Origin headers.
   const origins = (config.get<string>('CORS_ORIGINS') ?? 'http://localhost:3000')
     .split(',')

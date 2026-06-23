@@ -1,6 +1,15 @@
-import { Activity, Network, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import {
+  Activity,
+  Boxes,
+  CircuitBoard,
+  Database,
+  Globe2,
+  Network,
+  Trash2,
+} from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { cn } from '@/lib/cn';
+import { SERVICE_NODES } from '@/lib/constants';
 import type { ActivityEntry, ActivityKind } from '@/services/eventLog';
 import { useStore } from '@/store/useStore';
 import {
@@ -20,6 +29,31 @@ import { ServiceTopology } from '@/components/system/ServiceTopology';
 
 const KINDS = Object.keys(KIND_META) as ActivityKind[];
 
+function pct(ok: number, total: number): string {
+  if (total === 0) return '100%';
+  return `${Math.round((ok / total) * 100)}%`;
+}
+
+function MetricRow({
+  label,
+  value,
+  hint,
+}: {
+  label: string;
+  value: string | number;
+  hint?: string;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3 border-b border-slate-100 py-2 last:border-0">
+      <div className="min-w-0">
+        <div className="truncate text-sm font-medium text-slate-700">{label}</div>
+        {hint && <div className="truncate text-xs text-slate-400">{hint}</div>}
+      </div>
+      <div className="font-semibold text-slate-900">{value}</div>
+    </div>
+  );
+}
+
 export function SystemPage() {
   const activity = useStore((s) => s.activity);
   const clear = useStore((s) => s.clearActivity);
@@ -29,13 +63,38 @@ export function SystemPage() {
   const httpCount = activity.filter((e) => e.kind === 'http').length;
   const eventCount = activity.filter((e) => e.kind === 'event' || e.kind === 'consume').length;
   const errorCount = activity.filter((e) => !e.ok).length;
+  const statusMap = useStore((s) => s.serviceStatus);
+
+  const metrics = useMemo(() => {
+    const http = activity.filter((e) => e.kind === 'http');
+    const successfulHttp = http.filter((e) => e.ok).length;
+    const durations = http.map((e) => e.durationMs).filter((n): n is number => typeof n === 'number');
+    const avgLatency = durations.length
+      ? Math.round(durations.reduce((sum, n) => sum + n, 0) / durations.length)
+      : 0;
+    const dbOps = activity.filter((e) => e.kind === 'db');
+    const cacheOps = activity.filter((e) => e.kind === 'cache');
+    const brokerOps = activity.filter((e) => e.kind === 'event' || e.kind === 'consume');
+    const knownServices = SERVICE_NODES.filter((node) => statusMap[node.id] && statusMap[node.id] !== 'unknown');
+    const healthyServices = knownServices.filter((node) => statusMap[node.id] === 'up').length;
+
+    return {
+      successfulHttp,
+      avgLatency,
+      dbOps,
+      cacheOps,
+      brokerOps,
+      knownServices,
+      healthyServices,
+    };
+  }, [activity, statusMap]);
 
   return (
     <div>
       <PageHeader
         icon={<Network className="h-5 w-5" />}
-        title="Trực quan hóa hệ thống"
-        subtitle="Highlight phản hồi giữa các microservice — mỗi HTTP hop và event AMQP đều hiện ở đây."
+        title="System Dashboard"
+        subtitle="Theo dõi trạng thái ứng dụng, API, hạ tầng và cơ sở dữ liệu."
         actions={
           <>
             <Badge tone={mode === 'live' ? 'violet' : 'slate'}>
@@ -55,8 +114,52 @@ export function SystemPage() {
         <Stat label="Lỗi" value={errorCount} tone={errorCount ? 'rose' : 'emerald'} />
       </div>
 
+      <div className="mb-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <Card>
+          <CardHeader title="Ứng dụng & API" subtitle="Frontend ports và gateway traffic" />
+          <CardBody>
+            <MetricRow label="Frontend apps" value="4" hint="3000 system · 3001 customer · 3002 restaurant · 3003 shipper" />
+            <MetricRow label="API success rate" value={pct(metrics.successfulHttp, httpCount)} hint={`${metrics.successfulHttp}/${httpCount} HTTP ok`} />
+            <MetricRow label="Độ trễ API trung bình" value={metrics.avgLatency ? `${metrics.avgLatency}ms` : '-'} hint="Tính từ request Live trong phiên hiện tại" />
+          </CardBody>
+        </Card>
+
+        <Card>
+          <CardHeader title="Hạ tầng" subtitle="Gateway, RabbitMQ, Redis và service runtime" />
+          <CardBody>
+            <MetricRow label="Service đã quan sát" value={metrics.knownServices.length} hint={`${metrics.healthyServices} service đang healthy`} />
+            <MetricRow label="Broker events" value={metrics.brokerOps.length} hint="Publish + consume qua RabbitMQ" />
+            <MetricRow label="Redis operations" value={metrics.cacheOps.length} hint="Cart cache reads/writes" />
+          </CardBody>
+        </Card>
+
+        <Card>
+          <CardHeader title="Cơ sở dữ liệu" subtitle="Restaurant DB và Order DB" />
+          <CardBody>
+            <MetricRow label="DB operations" value={metrics.dbOps.length} hint="SELECT/INSERT/UPDATE được log trong phiên" />
+            <MetricRow
+              label="restaurant-db"
+              value={metrics.dbOps.filter((e) => e.target === 'restaurant-db').length}
+              hint="PostgreSQL :5431"
+            />
+            <MetricRow
+              label="order-db"
+              value={metrics.dbOps.filter((e) => e.target === 'order-db').length}
+              hint="PostgreSQL :5532"
+            />
+          </CardBody>
+        </Card>
+      </div>
+
+      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="App ports" value="3000-3003" tone="violet" icon={<Globe2 className="h-4 w-4" />} />
+        <Stat label="API ports" value="5000-5003" tone="sky" icon={<CircuitBoard className="h-4 w-4" />} />
+        <Stat label="Infra" value="Redis/RMQ" tone="orange" icon={<Boxes className="h-4 w-4" />} />
+        <Stat label="Databases" value="2 PostgreSQL" tone="emerald" icon={<Database className="h-4 w-4" />} />
+      </div>
+
       <Card className="mb-4">
-        <CardHeader title="Sơ đồ dịch vụ" subtitle="Trạng thái + nhấp nháy khi service phản hồi" />
+        <CardHeader title="Sơ đồ dịch vụ" subtitle="Frontend, gateway, microservices và hạ tầng" />
         <CardBody>
           <ServiceTopology />
           <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-4">

@@ -1,9 +1,7 @@
-# @food-delivery/web — Giao diện demo (FoodFlow)
+# @food-delivery/web — Frontend apps (FoodFlow)
 
-Giao diện web **demo** cho hệ thống giao đồ ăn microservices. Mục tiêu: trình diễn
-**đầy đủ tính năng** và **luồng tương tác** giữa các service, với 3 vai trò
-(**khách hàng / nhà hàng / tài xế**) và một **bảng trực quan hóa hệ thống** highlight
-phản hồi giữa các service.
+Một codebase Vite/React cho 4 frontend app riêng: system tracking, customer,
+restaurant, và shipper.
 
 - **Stack:** Vite + React 19 + TypeScript + Tailwind CSS v4 + Zustand + React Router.
 - **Vị trí:** `apps/web` trong monorepo (pnpm workspace).
@@ -12,11 +10,14 @@ phản hồi giữa các service.
 
 ```bash
 pnpm install
-pnpm --filter @food-delivery/web dev     # mở http://localhost:3000
+pnpm --filter @food-delivery/web dev:system      # http://localhost:3000
+pnpm --filter @food-delivery/web dev:customer    # http://localhost:3001
+pnpm --filter @food-delivery/web dev:restaurant  # http://localhost:3002
+pnpm --filter @food-delivery/web dev:shipper     # http://localhost:3003
 ```
 
-> Chọn cổng **3000** có chủ đích: khớp `CORS_ORIGINS` mặc định của `api-gateway`
-> nên chế độ **Live** gọi gateway thật không cần chỉnh CORS.
+`pnpm --filter @food-delivery/web dev` là alias của `dev:system`.
+`api-gateway` cho phép CORS từ cả 4 origin local `3000-3003`.
 
 Build / kiểm tra kiểu:
 
@@ -58,7 +59,8 @@ Hệ thống **chưa có auth-service**; gateway chỉ *verify* JWT HS256 ký b�
 | Nhà hàng · Đơn đến | — (mở rộng) | **mô phỏng** (backend chưa có liệt kê theo nhà hàng) |
 | Tài xế · Giao hàng | — (mở rộng) | **mô phỏng** (chưa có vai trò shipper) |
 | Đánh giá nhà hàng | — (mở rộng) | **mô phỏng** |
-| Hệ thống (trực quan hóa) | — | ghi lại mọi HTTP hop & event |
+| System Tracking · Admin Dashboard | — | quản lý demo users/restaurants/shippers |
+| System Tracking · System Dashboard | — | app/API, infra, DB metrics + HTTP/event timeline |
 
 ## Kiến trúc thư mục
 
@@ -70,7 +72,7 @@ src/
                realClient (gọi gateway) · apiClient (facade chọn live/mock)
   store/       useStore (Zustand: settings, auth, cart, activity log, toasts)
   components/  ui/ (UI kit) · layout/ (shell, sidebar, topbar) · system/ (viz)
-  features/    auth · settings · customer · restaurant · shipper · system
+  features/    admin · auth · settings · customer · restaurant · shipper · system
 ```
 
 Điểm cốt lõi: mọi màn hình gọi dữ liệu qua **một `ApiClient`** (facade). Mỗi thao tác

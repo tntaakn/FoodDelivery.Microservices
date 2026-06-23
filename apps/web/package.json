@@ -5,9 +5,17 @@
   "description": "Demo web UI for the Food Delivery microservices — per-role views (customer/restaurant/shipper) with live (api-gateway) + simulated (mock) hybrid data and a service-interaction visualizer.",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "pnpm dev:system",
+    "dev:system": "VITE_APP_KIND=system vite",
+    "dev:customer": "VITE_APP_KIND=customer vite",
+    "dev:restaurant": "VITE_APP_KIND=restaurant vite",
+    "dev:shipper": "VITE_APP_KIND=shipper vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview",
+    "preview": "VITE_APP_KIND=system vite preview",
+    "preview:system": "VITE_APP_KIND=system vite preview",
+    "preview:customer": "VITE_APP_KIND=customer vite preview",
+    "preview:restaurant": "VITE_APP_KIND=restaurant vite preview",
+    "preview:shipper": "VITE_APP_KIND=shipper vite preview",
     "lint": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {

@@ -1,7 +1,7 @@
 import { UtensilsCrossed } from 'lucide-react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { ROLE_META } from '@/lib/constants';
-import { NAV, SYSTEM_NAV, type NavItem } from '@/lib/nav';
+import { APP_FLAVOR, APP_META, ROLE_META } from '@/lib/constants';
+import { NAV, type NavItem } from '@/lib/nav';
 import type { Role } from '@/lib/types';
 import { cn } from '@/lib/cn';
 import { useStore } from '@/store/useStore';
@@ -36,7 +36,9 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
   const navigate = useNavigate();
   if (!auth) return null;
 
-  const activeRole: Role = roleFromPath(location.pathname) ?? auth.roles[0];
+  const appRole = APP_META[APP_FLAVOR].role;
+  const pathRole = roleFromPath(location.pathname);
+  const activeRole: Role = pathRole === appRole ? pathRole : appRole;
   const items = NAV[activeRole];
 
   return (
@@ -55,7 +57,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
           </div>
           <div className="leading-tight">
             <div className="text-sm font-bold text-slate-900">FoodFlow</div>
-            <div className="text-[10px] text-slate-400">Demo microservices</div>
+            <div className="text-[10px] text-slate-400">{APP_META[APP_FLAVOR].label}</div>
           </div>
         </div>
 
@@ -101,8 +103,12 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
             <NavRow key={it.to} item={it} onNavigate={onClose} />
           ))}
 
-          <div className="!my-3 border-t border-slate-100" />
-          <NavRow item={SYSTEM_NAV} onNavigate={onClose} />
+          {APP_FLAVOR !== 'system' && (
+            <>
+              <div className="!my-3 border-t border-slate-100" />
+              <div className="px-2 text-[10px] text-slate-400">System tracking chạy tại :3000</div>
+            </>
+          )}
         </nav>
 
         <div className="border-t border-slate-100 px-4 py-3 text-[10px] leading-relaxed text-slate-400">

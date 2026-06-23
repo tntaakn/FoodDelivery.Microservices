@@ -3,11 +3,16 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 
-/**
- * Vite dev server runs on :3000 on purpose — that is the api-gateway's default
- * allowed CORS origin (`CORS_ORIGINS=http://localhost:3000`), so "Live" mode
- * talks to the real gateway without any CORS tweak.
- */
+const APP_PORTS: Record<string, number> = {
+  system: 3000,
+  customer: 3001,
+  restaurant: 3002,
+  shipper: 3003,
+};
+
+const appKind = process.env.VITE_APP_KIND ?? 'system';
+const port = Number(process.env.VITE_PORT ?? APP_PORTS[appKind] ?? APP_PORTS.system);
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
@@ -16,10 +21,11 @@ export default defineConfig({
     },
   },
   server: {
-    port: 3000,
-    strictPort: false,
+    port,
+    strictPort: true,
   },
   preview: {
-    port: 3000,
+    port,
+    strictPort: true,
   },
 });

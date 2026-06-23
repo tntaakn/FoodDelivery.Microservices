@@ -1,4 +1,4 @@
-import { OrderStatus, type Role } from './types';
+import { OrderStatus, type AppFlavor, type Role } from './types';
 
 /* ───────────────────────── Tones (badge color keys) ────────────────────── */
 
@@ -83,6 +83,7 @@ export const ALL_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
  * shipper picks up (DELIVERING) → shipper delivers (COMPLETED).
  */
 export const ROLE_TRANSITIONS: Record<Role, Partial<Record<OrderStatus, OrderStatus[]>>> = {
+  admin: {},
   customer: {
     PENDING: [OrderStatus.CANCELLED],
     COOKING: [OrderStatus.CANCELLED],
@@ -123,6 +124,14 @@ export interface RoleMeta {
 }
 
 export const ROLE_META: Record<Role, RoleMeta> = {
+  admin: {
+    label: 'Quản trị',
+    short: 'Admin',
+    tone: 'violet',
+    icon: 'ShieldCheck',
+    description: 'Theo dõi hệ thống, người dùng, nhà hàng, và tài xế.',
+    home: '/system',
+  },
   customer: {
     label: 'Khách hàng',
     short: 'Khách',
@@ -149,7 +158,28 @@ export const ROLE_META: Record<Role, RoleMeta> = {
   },
 };
 
-export const ROLES: Role[] = ['customer', 'restaurant', 'shipper'];
+export const ROLES: Role[] = ['admin', 'customer', 'restaurant', 'shipper'];
+
+export interface AppMeta {
+  label: string;
+  role: Role;
+  home: string;
+  port: number;
+}
+
+export const APP_META: Record<AppFlavor, AppMeta> = {
+  system: { label: 'System Tracking', role: 'admin', home: '/system', port: 3000 },
+  customer: { label: 'Customer App', role: 'customer', home: '/customer', port: 3001 },
+  restaurant: { label: 'Restaurant App', role: 'restaurant', home: '/restaurant', port: 3002 },
+  shipper: { label: 'Shipper App', role: 'shipper', home: '/shipper', port: 3003 },
+};
+
+function parseAppFlavor(value: string | undefined): AppFlavor {
+  if (value === 'customer' || value === 'restaurant' || value === 'shipper') return value;
+  return 'system';
+}
+
+export const APP_FLAVOR: AppFlavor = parseAppFlavor(import.meta.env.VITE_APP_KIND);
 
 /* ───────────────────────── Service topology ────────────────────────────── */
 
@@ -167,7 +197,10 @@ export interface ServiceNode {
 }
 
 export const SERVICE_NODES: ServiceNode[] = [
-  { id: 'web', label: 'Web (trình duyệt)', kind: 'edge', lane: 0, tone: 'slate', note: 'Giao diện demo này.' },
+  { id: 'web', label: 'system-tracking', kind: 'edge', port: '3000', lane: 0, tone: 'violet', note: 'Admin + System dashboards.' },
+  { id: 'customer-web', label: 'customer-app', kind: 'edge', port: '3001', lane: 0, tone: 'brand', note: 'Khách hàng đặt món.' },
+  { id: 'restaurant-web', label: 'restaurant-app', kind: 'edge', port: '3002', lane: 0, tone: 'emerald', note: 'Nhà hàng quản lý menu và đơn.' },
+  { id: 'shipper-web', label: 'shipper-app', kind: 'edge', port: '3003', lane: 0, tone: 'sky', note: 'Tài xế nhận và giao đơn.' },
   { id: 'gateway', label: 'api-gateway', kind: 'edge', port: '5000', lane: 1, tone: 'violet', note: 'Trạm gác: CORS + verify JWT + proxy.' },
   { id: 'restaurant', label: 'restaurant-service', kind: 'service', port: '5001', lane: 2, tone: 'emerald', note: 'Nhà hàng / Menu / Món (Postgres).' },
   { id: 'cart', label: 'cart-service', kind: 'service', port: '5002', lane: 2, tone: 'brand', note: 'Giỏ hàng (Redis) + phát cart.checkout.' },

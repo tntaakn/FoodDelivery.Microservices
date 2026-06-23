@@ -1,10 +1,9 @@
 import { ArrowRight, ShieldCheck, UtensilsCrossed } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ROLE_META, ROLES } from '@/lib/constants';
+import { APP_FLAVOR, APP_META, ROLE_META } from '@/lib/constants';
 import { uuid } from '@/lib/ids';
 import type { AuthUser, Role } from '@/lib/types';
-import { cn } from '@/lib/cn';
 import { useStore } from '@/store/useStore';
 import { Badge, Button, Field, Input } from '@/components/ui';
 import { ROLE_ICON } from '@/components/layout/role-icons';
@@ -18,6 +17,7 @@ interface Persona {
 }
 
 const PERSONAS: Persona[] = [
+  { sub: 'seed-admin-system', name: 'Quản trị hệ thống', email: 'admin@demo.vn', roles: ['admin'], blurb: 'Theo dõi vận hành, người dùng, nhà hàng và tài xế.' },
   { sub: 'seed-customer-lan', name: 'Nguyễn Thị Lan', email: 'lan@demo.vn', roles: ['customer'], blurb: 'Khách đã có sẵn đơn mẫu để theo dõi.' },
   { sub: 'seed-owner-pho', name: 'Quán Phở 1979', email: 'pho@demo.vn', roles: ['restaurant'], blurb: 'Quản lý thực đơn & xử lý đơn đến.' },
   { sub: 'seed-shipper-hung', name: 'Tài xế Hùng', email: 'hung@demo.vn', roles: ['shipper'], blurb: 'Nhận và giao các đơn đang chờ.' },
@@ -27,23 +27,23 @@ const PERSONAS: Persona[] = [
 export function LoginScreen() {
   const login = useStore((s) => s.login);
   const navigate = useNavigate();
+  const app = APP_META[APP_FLAVOR];
+  const appRole = app.role;
+  const appPersonas = PERSONAS.filter((p) => p.roles.length === 1 && p.roles[0] === appRole);
 
   const [name, setName] = useState('');
-  const [roles, setRoles] = useState<Role[]>(['customer']);
 
   const enter = (user: AuthUser) => {
-    login(user);
-    navigate(ROLE_META[user.roles[0]].home);
+    const scopedUser = { ...user, roles: [appRole] };
+    login(scopedUser);
+    navigate(app.home);
   };
 
   const submitCustom = () => {
     const trimmed = name.trim();
-    if (!trimmed || roles.length === 0) return;
-    enter({ sub: uuid(), name: trimmed, email: undefined, roles });
+    if (!trimmed) return;
+    enter({ sub: uuid(), name: trimmed, email: undefined, roles: [appRole] });
   };
-
-  const toggleRole = (r: Role) =>
-    setRoles((cur) => (cur.includes(r) ? cur.filter((x) => x !== r) : [...cur, r]));
 
   return (
     <div className="flex min-h-screen flex-col bg-gradient-to-br from-brand-50 via-white to-sky-50 lg:flex-row">
@@ -55,12 +55,12 @@ export function LoginScreen() {
           </div>
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">FoodFlow</h1>
-            <p className="text-sm text-slate-500">Demo hệ thống giao đồ ăn — microservices</p>
+            <p className="text-sm text-slate-500">{app.label} · localhost:{app.port}</p>
           </div>
         </div>
         <p className="max-w-md text-slate-600">
-          Trải nghiệm đầy đủ luồng <b>khách → nhà hàng → tài xế</b>, với bảng trực quan hóa
-          highlight phản hồi giữa các service (gateway, restaurant, cart, order, RabbitMQ, Redis).
+          Đăng nhập với vai trò <b>{ROLE_META[appRole].label}</b> để vào đúng app đang chạy trên
+          cổng này.
         </p>
         <div className="flex flex-wrap gap-2">
           <Badge tone="violet" dot>api-gateway</Badge>
@@ -78,11 +78,11 @@ export function LoginScreen() {
       {/* Login panel */}
       <div className="flex flex-1 items-center justify-center px-6 py-10">
         <div className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-xl">
-          <h2 className="text-lg font-semibold text-slate-900">Chọn nhân vật demo</h2>
-          <p className="mt-0.5 text-sm text-slate-500">Đăng nhập nhanh bằng một persona có sẵn.</p>
+          <h2 className="text-lg font-semibold text-slate-900">Đăng nhập {ROLE_META[appRole].short}</h2>
+          <p className="mt-0.5 text-sm text-slate-500">Mỗi frontend chỉ mở đúng một vai trò.</p>
 
           <div className="mt-4 space-y-2">
-            {PERSONAS.map((p) => (
+            {appPersonas.map((p) => (
               <button
                 key={p.sub}
                 onClick={() => enter({ sub: p.sub, name: p.name, email: p.email, roles: p.roles })}
@@ -129,26 +129,16 @@ export function LoginScreen() {
             <div>
               <p className="mb-1 text-xs font-medium text-slate-600">Vai trò</p>
               <div className="flex gap-2">
-                {ROLES.map((r) => {
-                  const RoleI = ROLE_ICON[r];
-                  const active = roles.includes(r);
-                  return (
-                    <button
-                      key={r}
-                      onClick={() => toggleRole(r)}
-                      className={cn(
-                        'flex flex-1 flex-col items-center gap-1 rounded-xl border-2 py-2 text-xs font-medium transition-colors',
-                        active ? 'border-brand-400 bg-brand-50 text-brand-700' : 'border-slate-200 text-slate-500 hover:bg-slate-50',
-                      )}
-                    >
-                      <RoleI className="h-4 w-4" />
-                      {ROLE_META[r].label}
-                    </button>
-                  );
-                })}
+                <div className="flex flex-1 flex-col items-center gap-1 rounded-xl border-2 border-brand-400 bg-brand-50 py-2 text-xs font-medium text-brand-700">
+                  {(() => {
+                    const RoleI = ROLE_ICON[appRole];
+                    return <RoleI className="h-4 w-4" />;
+                  })()}
+                  {ROLE_META[appRole].label}
+                </div>
               </div>
             </div>
-            <Button block onClick={submitCustom} disabled={!name.trim() || roles.length === 0}>
+            <Button block onClick={submitCustom} disabled={!name.trim()}>
               Vào hệ thống
               <ArrowRight className="h-4 w-4" />
             </Button>
@@ -161,6 +151,8 @@ export function LoginScreen() {
 
 function roleColor(r: Role): string {
   switch (r) {
+    case 'admin':
+      return '#7c3aed';
     case 'customer':
       return '#f97316';
     case 'restaurant':

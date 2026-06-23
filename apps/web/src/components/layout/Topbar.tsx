@@ -1,7 +1,7 @@
 import { Activity, LogOut, Menu, Settings, ShoppingCart } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ROLE_META } from '@/lib/constants';
+import { APP_FLAVOR, APP_META, ROLE_META } from '@/lib/constants';
 import type { DataSourceMode } from '@/lib/types';
 import { cn } from '@/lib/cn';
 import { initials } from '@/lib/format';
@@ -54,10 +54,13 @@ export function Topbar({
 
   if (!auth) return null;
 
-  const activeRole = roleFromPath(location.pathname) ?? auth.roles[0];
+  const appRole = APP_META[APP_FLAVOR].role;
+  const pathRole = roleFromPath(location.pathname);
+  const activeRole = pathRole === appRole ? pathRole : appRole;
   const RoleI = ROLE_ICON[activeRole];
   const cartCount = cart?.items.reduce((n, it) => n + it.quantity, 0) ?? 0;
-  const isCustomer = auth.roles.includes('customer');
+  const isCustomer = APP_FLAVOR === 'customer' && auth.roles.includes('customer');
+  const isSystemApp = APP_FLAVOR === 'system';
 
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-3 lg:px-5">
@@ -90,19 +93,21 @@ export function Topbar({
           </Link>
         )}
 
-        <button
-          onClick={onToggleDock}
-          className="relative rounded-lg p-2 text-slate-500 hover:bg-slate-100"
-          aria-label="Luồng hệ thống"
-          title="Luồng hệ thống"
-        >
-          <Activity className="h-5 w-5" />
-          {activityCount > 0 && (
-            <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-violet-500 px-1 text-[10px] font-semibold text-white">
-              {activityCount > 99 ? '99+' : activityCount}
-            </span>
-          )}
-        </button>
+        {isSystemApp && (
+          <button
+            onClick={onToggleDock}
+            className="relative rounded-lg p-2 text-slate-500 hover:bg-slate-100"
+            aria-label="Luồng hệ thống"
+            title="Luồng hệ thống"
+          >
+            <Activity className="h-5 w-5" />
+            {activityCount > 0 && (
+              <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-violet-500 px-1 text-[10px] font-semibold text-white">
+                {activityCount > 99 ? '99+' : activityCount}
+              </span>
+            )}
+          </button>
+        )}
 
         <button
           onClick={() => setSettingsOpen(true)}

@@ -1,15 +1,19 @@
 import { useEffect, useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import { cn } from '@/lib/cn';
+import { APP_FLAVOR } from '@/lib/constants';
 import { useStore } from '@/store/useStore';
 import { ActivityDock } from '@/components/system/ActivityDock';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
 
 export function AppShell() {
+  const isSystemApp = APP_FLAVOR === 'system';
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [dockOpen, setDockOpen] = useState(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : false,
+    isSystemApp && typeof window !== 'undefined'
+      ? window.matchMedia('(min-width: 1024px)').matches
+      : false,
   );
 
   const auth = useStore((s) => s.auth);
@@ -38,17 +42,19 @@ export function AppShell() {
       </div>
 
       {/* Right activity dock — inline on lg, overlay on small screens */}
-      {dockOpen && (
+      {isSystemApp && dockOpen && (
         <div className="fixed inset-0 z-30 bg-slate-900/30 lg:hidden" onClick={() => setDockOpen(false)} />
       )}
-      <div
-        className={cn(
-          'z-40 w-96 max-w-full shrink-0',
-          dockOpen ? 'fixed inset-y-0 right-0 lg:static' : 'hidden',
-        )}
-      >
-        <ActivityDock onClose={() => setDockOpen(false)} />
-      </div>
+      {isSystemApp && (
+        <div
+          className={cn(
+            'z-40 w-96 max-w-full shrink-0',
+            dockOpen ? 'fixed inset-y-0 right-0 lg:static' : 'hidden',
+          )}
+        >
+          <ActivityDock onClose={() => setDockOpen(false)} />
+        </div>
+      )}
     </div>
   );
 }
