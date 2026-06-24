@@ -21,7 +21,7 @@ import { formatVnd } from '@/lib/money';
 import { OrderStatus, type AdminOrderView } from '@/lib/types';
 import { isApiError } from '@/services/context';
 import { useStore } from '@/store/useStore';
-import { ExtendedFeatureNote, RestaurantSelect, useRestaurants } from './shared';
+import { RestaurantSelect, useRestaurants } from './shared';
 
 const POLL_MS = 5000;
 
@@ -148,8 +148,6 @@ export function IncomingOrdersPage() {
           />
         }
       />
-
-      <ExtendedFeatureNote />
 
       {loadingList ? (
         <LoadingBlock label="Đang tải nhà hàng…" />

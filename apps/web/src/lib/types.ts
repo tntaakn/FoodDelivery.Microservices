@@ -2,9 +2,8 @@
  * Type surface for the demo UI.
  *
  * The READ/WRITE contract types below mirror the real backend EXACTLY (see each
- * service's handlers/DTOs). The "extended" types at the bottom are frontend-only
- * concepts the backend does not implement yet (shipper, reviews,
- * cross-role order views) — they power the unbuilt features.
+ * service's handlers/DTOs). Reviews are still a frontend-only concept because
+ * the backend route was intentionally skipped.
  */
 
 /* ───────────────────────── Order lifecycle (shared-types) ───────────────── */
@@ -155,12 +154,7 @@ export interface AuthUser {
   roles: Role[];
 }
 
-/**
- * A cross-role order view enriched with names + delivery assignment. The real
- * backend has NO endpoint to list orders by restaurant or globally (GET /orders
- * is customer-scoped), so restaurant/shipper boards are powered by this shape
- * from the simulated session ledger.
- */
+/** A cross-role order view used by restaurant and shipper boards. */
 export interface AdminOrderView extends OrderDetailView {
   customerId: string;
   customerName: string;

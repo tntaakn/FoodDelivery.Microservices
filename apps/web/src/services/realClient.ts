@@ -1,5 +1,6 @@
 import { signJwtHS256 } from '@/lib/jwt';
 import {
+  type AdminOrderView,
   type CartView,
   type CreateMenuDto,
   type CreateMenuItemDto,
@@ -33,9 +34,8 @@ function serviceFor(path: string): string {
 
 /**
  * Talks to the real api-gateway. Only covers the endpoints the
- * backend actually implements. Extended features (shipper boards, reviews,
- * cross-role order lists) are NOT here — the facade routes those to the
- * frontend-only extension layer.
+ * backend actually implements. Reviews remain in the frontend-only extension
+ * layer until a restaurant review backend is introduced.
  */
 export class RealClient {
   constructor(private readonly rt: ApiRuntime) {}
@@ -150,6 +150,9 @@ export class RealClient {
   updateMenuItemPrice(restaurantId: string, menuId: string, itemId: string, priceMinor: number) {
     return this.request<{ id: string }>({ method: 'PATCH', path: `/api/v1/restaurants/${restaurantId}/menus/${menuId}/items/${itemId}/price`, body: { priceMinor }, auth: true });
   }
+  updateMenuItemAvailability(restaurantId: string, menuId: string, itemId: string, isAvailable: boolean) {
+    return this.request<void>({ method: 'PATCH', path: `/api/v1/restaurants/${restaurantId}/menus/${menuId}/items/${itemId}/availability`, body: { isAvailable }, auth: true });
+  }
 
   /* cart-service */
   getCart() {
@@ -186,6 +189,15 @@ export class RealClient {
   }
   updateOrderStatus(orderId: string, status: OrderStatus) {
     return this.request<unknown>({ method: 'PATCH', path: `/api/v1/orders/${orderId}/status`, body: { status }, auth: true });
+  }
+  listOrdersByRestaurant(restaurantId: string) {
+    return this.request<AdminOrderView[]>({ method: 'GET', path: `/api/v1/orders/restaurant/${restaurantId}`, auth: true });
+  }
+  listDeliveries() {
+    return this.request<AdminOrderView[]>({ method: 'GET', path: '/api/v1/orders/deliveries/active', auth: true });
+  }
+  assignDelivery(orderId: string, shipperName: string) {
+    return this.request<AdminOrderView>({ method: 'PATCH', path: `/api/v1/orders/${orderId}/assignment`, body: { shipperName }, auth: true });
   }
 }
 

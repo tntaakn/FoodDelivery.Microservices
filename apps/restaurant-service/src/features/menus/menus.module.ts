@@ -7,6 +7,8 @@ import { CreateMenuController } from './create-menu/create-menu.controller';
 import { CreateMenuHandler } from './create-menu/create-menu.handler';
 import { GetMenusController } from './get-menus/get-menus.controller';
 import { GetMenusHandler } from './get-menus/get-menus.handler';
+import { UpdateMenuAvailabilityController } from './update-menu-availability/update-menu-availability.controller';
+import { UpdateMenuAvailabilityHandler } from './update-menu-availability/update-menu-availability.handler';
 import { UpdateMenuPriceController } from './update-menu-price/update-menu-price.controller';
 import { UpdateMenuPriceHandler } from './update-menu-price/update-menu-price.handler';
 
@@ -16,12 +18,14 @@ import { UpdateMenuPriceHandler } from './update-menu-price/update-menu-price.ha
     CreateMenuController,
     CreateMenuItemController,
     UpdateMenuPriceController,
+    UpdateMenuAvailabilityController,
     GetMenusController,
   ],
   providers: [
     CreateMenuHandler,
     CreateMenuItemHandler,
     UpdateMenuPriceHandler,
+    UpdateMenuAvailabilityHandler,
     GetMenusHandler,
   ],
 })

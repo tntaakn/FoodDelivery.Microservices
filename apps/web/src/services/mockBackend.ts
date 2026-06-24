@@ -2,7 +2,6 @@ import { CART_CHECKOUT_QUEUE, EVENT_PATTERNS, PAYMENT_COMPLETED_QUEUE } from '@/
 import { uuid } from '@/lib/ids';
 import { sumLines } from '@/lib/money';
 import {
-  type AdminOrderView,
   type CartView,
   type CreateMenuDto,
   type CreateMenuItemDto,
@@ -11,7 +10,6 @@ import {
   type OrderDetailView,
   PaymentMethod,
   type PaymentMethod as PaymentMethodT,
-  type OrderStatus,
   OrderStatus as Status,
   type OrderSummaryView,
   type RestaurantListItem,
@@ -29,8 +27,8 @@ const MAX_MONEY_MINOR = 2_000_000_000;
  * In-browser simulation of the whole backend (gateway + 3 services + RabbitMQ +
  * Redis + Postgres). Faithfully reproduces the real API contracts AND the
  * service-to-service interactions, logging every hop so the System panel can
- * visualize the flow. Used only for extended features that do not have backend
- * endpoints yet (shipper boards, restaurant order boards, reviews).
+ * visualize the flow. The app currently keeps it only for skipped frontend-only
+ * extensions such as reviews.
  */
 export class MockBackend {
   private state: MockState = buildSeedState();
@@ -191,24 +189,6 @@ export class MockBackend {
       ['rabbitmq'],
     );
     return { id: itemId };
-  }
-
-  /** Extended (no backend endpoint): flip availability. */
-  async toggleAvailability(
-    restaurantId: string,
-    menuId: string,
-    itemId: string,
-    isAvailable: boolean,
-  ): Promise<void> {
-    const menu = this.state.menus.find((m) => m.id === menuId && m.restaurantId === restaurantId);
-    const item = menu?.items.find((it) => it.id === itemId);
-    if (!item) throw apiError(404, 'Not Found', 'Không tìm thấy món.');
-    item.isAvailable = isAvailable;
-    await this.hop(
-      { kind: 'db', source: 'restaurant', target: 'restaurant-db', label: `UPDATE isAvailable=${isAvailable}`, ok: true, detail: 'Tính năng mở rộng chưa có endpoint backend' },
-      ['restaurant', 'restaurant-db'],
-      0,
-    );
   }
 
   /* ── cart-service ─────────────────────────────────────────────────────── */
@@ -399,49 +379,7 @@ export class MockBackend {
     return this.toDetail(o);
   }
 
-  async updateOrderStatus(orderId: string, status: OrderStatus): Promise<OrderDetailView> {
-    await this.requireAuthHop('PATCH', `/api/v1/orders/${orderId.slice(0, 8)}/status`);
-    await this.hop({ kind: 'route', source: 'gateway', target: 'order', label: 'proxy → order-service', ok: true }, ['order']);
-    const o = this.state.orders.find((x) => x.id === orderId);
-    if (!o) throw apiError(404, 'Not Found', 'Không tìm thấy đơn hàng.');
-    if (o.status === status) {
-      await this.hop({ kind: 'db', source: 'order', target: 'order-db', label: 'no-op (cùng trạng thái)', ok: true }, ['order-db'], 0);
-      return this.toDetail(o);
-    }
-    if (!allowedNext(o.status).includes(status)) {
-      throw apiError(409, 'Conflict', `Không thể chuyển ${o.status} → ${status}.`);
-    }
-    await this.hop({ kind: 'db', source: 'order', target: 'order-db', label: `UPDATE status ${o.status} → ${status}`, ok: true }, ['order-db'], 40);
-    o.status = status;
-    o.updatedAt = new Date().toISOString();
-    return this.toDetail(o);
-  }
-
-  /* ── extended (no real endpoint): admin/shipper boards + reviews ──────── */
-
-  async listOrdersByRestaurant(restaurantId: string): Promise<AdminOrderView[]> {
-    await this.hop({ kind: 'system', source: 'web', target: 'order', label: 'Bảng đơn nhà hàng (mở rộng)', ok: true, detail: 'Backend chưa có endpoint liệt kê đơn theo nhà hàng' }, [], 0);
-    return this.state.orders.filter((o) => o.restaurantId === restaurantId).map((o) => this.toAdmin(o));
-  }
-
-  async listDeliveries(): Promise<AdminOrderView[]> {
-    await this.hop({ kind: 'system', source: 'web', target: 'order', label: 'Bảng giao hàng (mở rộng)', ok: true, detail: 'Vai trò shipper là tính năng mở rộng' }, [], 0);
-    return this.state.orders
-      .filter((o) => o.status === Status.COOKING || o.status === Status.DELIVERING)
-      .map((o) => this.toAdmin(o));
-  }
-
-  async assignDelivery(orderId: string, shipperId: string, shipperName: string): Promise<AdminOrderView> {
-    const o = this.state.orders.find((x) => x.id === orderId);
-    if (!o) throw apiError(404, 'Not Found', 'Không tìm thấy đơn.');
-    if (o.status !== Status.COOKING) throw apiError(409, 'Conflict', 'Đơn chưa sẵn sàng để nhận giao.');
-    o.assignedShipperId = shipperId;
-    o.assignedShipperName = shipperName;
-    o.status = Status.DELIVERING;
-    o.updatedAt = new Date().toISOString();
-    await this.hop({ kind: 'http', source: 'web', target: 'gateway', label: 'PATCH /orders/:id/status → DELIVERING', method: 'PATCH', ok: true }, ['gateway', 'order', 'order-db']);
-    return this.toAdmin(o);
-  }
+  /* ── reviews (skipped backend feature) ───────────────────────────────── */
 
   async listReviews(restaurantId: string): Promise<Review[]> {
     return this.state.reviews
@@ -492,30 +430,5 @@ export class MockBackend {
       createdAt: o.createdAt,
       updatedAt: o.updatedAt,
     };
-  }
-
-  private toAdmin(o: MockOrder): AdminOrderView {
-    return {
-      ...this.toDetail(o),
-      customerId: o.customerId,
-      customerName: o.customerName,
-      restaurantName: o.restaurantName,
-      assignedShipperId: o.assignedShipperId,
-      assignedShipperName: o.assignedShipperName,
-    };
-  }
-}
-
-/** Backend state machine (mirrors order-service). */
-function allowedNext(from: OrderStatus): OrderStatus[] {
-  switch (from) {
-    case Status.PENDING:
-      return [Status.COOKING, Status.CANCELLED];
-    case Status.COOKING:
-      return [Status.DELIVERING, Status.CANCELLED];
-    case Status.DELIVERING:
-      return [Status.COMPLETED, Status.CANCELLED];
-    default:
-      return [];
   }
 }

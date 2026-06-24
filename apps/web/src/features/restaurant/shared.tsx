@@ -1,4 +1,3 @@
-import { Info } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Select } from '@/components/ui';
 import { isApiError } from '@/services/context';
@@ -69,16 +68,5 @@ export function RestaurantSelect({
         </option>
       ))}
     </Select>
-  );
-}
-
-export function ExtendedFeatureNote() {
-  return (
-    <div className="mb-5 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
-      <Info className="mt-0.5 h-4 w-4 shrink-0" />
-      <span>
-        Bảng đơn theo nhà hàng là tính năng mở rộng chưa có endpoint backend riêng, nên phần này tạm dùng dữ liệu phiên trong frontend.
-      </span>
-    </div>
   );
 }

@@ -24,8 +24,8 @@ export interface CheckoutResult {
 
 /**
  * The single data entry point used by every screen. Built backend endpoints
- * always go through the real api-gateway. Extended methods with no backend
- * endpoint yet use the simulated session ledger.
+ * always go through the real api-gateway. Reviews still use the simulated
+ * session ledger because the user explicitly skipped that backend feature.
  */
 export class ApiClient {
   readonly mock: MockBackend;
@@ -62,6 +62,9 @@ export class ApiClient {
   updateMenuItemPrice(restaurantId: string, menuId: string, itemId: string, priceMinor: number): Promise<{ id: string }> {
     return this.real.updateMenuItemPrice(restaurantId, menuId, itemId, priceMinor);
   }
+  toggleAvailability(restaurantId: string, menuId: string, itemId: string, isAvailable: boolean): Promise<void> {
+    return this.real.updateMenuItemAvailability(restaurantId, menuId, itemId, isAvailable);
+  }
 
   /* ── cart-service (built) ─────────────────────────────────────────────── */
 
@@ -94,25 +97,24 @@ export class ApiClient {
     await this.real.updateOrderStatus(orderId, status);
   }
 
-  /* ── extended (always simulated — no real endpoint) ───────────────────── */
+  /* ── cross-role order routes (built) ──────────────────────────────────── */
 
   listOrdersByRestaurant(restaurantId: string): Promise<AdminOrderView[]> {
-    return this.mock.listOrdersByRestaurant(restaurantId);
+    return this.real.listOrdersByRestaurant(restaurantId);
   }
   listDeliveries(): Promise<AdminOrderView[]> {
-    return this.mock.listDeliveries();
+    return this.real.listDeliveries();
   }
   async assignDelivery(orderId: string): Promise<void> {
     const user = this.requireUser();
-    await this.mock.assignDelivery(orderId, user.sub, user.name);
+    await this.real.assignDelivery(orderId, user.name);
   }
-  /** Restaurant/shipper board status changes operate on the simulated ledger. */
   async adminUpdateOrderStatus(orderId: string, status: OrderStatus): Promise<void> {
-    await this.mock.updateOrderStatus(orderId, status);
+    await this.real.updateOrderStatus(orderId, status);
   }
-  toggleAvailability(restaurantId: string, menuId: string, itemId: string, isAvailable: boolean): Promise<void> {
-    return this.mock.toggleAvailability(restaurantId, menuId, itemId, isAvailable);
-  }
+
+  /* ── reviews (skipped backend feature) ───────────────────────────────── */
+
   listReviews(restaurantId: string): Promise<Review[]> {
     return this.mock.listReviews(restaurantId);
   }

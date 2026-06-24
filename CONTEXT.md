@@ -234,6 +234,9 @@ files.
   restaurant/menu/item paths return 404 instead of writing silently.
 - Money uses integer `priceMinor` values. For this project it is VND as whole
   minor-unit integers.
+- Menu item availability is now backend-backed:
+  `PATCH /api/v1/restaurants/:restaurantId/menus/:menuId/items/:itemId/availability`
+  with `{ "isAvailable": boolean }`.
 - `MenuItemUpdatedEvent` contract exists but publishing is still deferred.
 
 ### Cart Service
@@ -270,11 +273,25 @@ files.
   matches the order total, a pending VNPay order moves to `COOKING`.
 - `Order` aggregate owns status transitions and recomputes total money from
   order lines.
-- Query endpoints are owner-scoped by `x-user-id`; other users see 404.
+- Customer query endpoints are owner-scoped by `x-user-id`; other users see 404.
+- Restaurant and shipper boards now use backend order routes:
+  - `GET /api/v1/orders/restaurant/:restaurantId` for restaurant/admin users.
+  - `GET /api/v1/orders/deliveries/active` for shipper/admin users.
+  - `PATCH /api/v1/orders/:id/assignment` for shipper/admin users to claim a
+    `COOKING` order, set `assignedShipperId/assignedShipperName`, and advance it
+    to `DELIVERING`.
 - Status flow: `PENDING -> COOKING -> DELIVERING -> COMPLETED`, and
   `CANCELLED` from non-terminal states.
+- `PATCH /api/v1/orders/:id/status` still uses the domain state machine.
+  Customers remain owner-scoped; operational roles (`admin`, `restaurant`,
+  `shipper`) can update cross-role board orders. This is coarse role handling,
+  not full restaurant ownership/shipper assignment authorization.
 - `OrderCreatedEvent` contract exists but publishing is deferred.
-- Remaining hardening: dead-letter queue, retry backoff, and role-based
+- Order rows include nullable `assignedShipperId` and `assignedShipperName`.
+  There is still no user/profile service or restaurant lookup enrichment in
+  order-service, so cross-role board display names currently fall back to short
+  labels derived from IDs.
+- Remaining hardening: dead-letter queue, retry backoff, and full role/resource
   authorization for status updates.
 
 ### Payment Service
@@ -314,8 +331,11 @@ files.
 - There is no app-level data-source toggle anymore; local runs assume Docker
   backend services are running.
 - Features with no backend endpoint still use a frontend-only extension layer:
-  shipper board, restaurant-wide incoming order board, reviews, toggle
-  availability, and some cross-role realtime flows.
+  reviews and some cross-role realtime flows. Reviews were explicitly skipped in
+  the 2026-06-23 backend-route completion pass.
+- Restaurant-wide incoming order boards, shipper delivery boards, shipper
+  assignment, cross-role status updates, and menu item availability toggles now
+  call backend routes through the gateway.
 - Realtime is currently simulated/polled. Real WebSocket/SSE is planned.
 - The system app visualizes HTTP hops and event flow. Role-specific apps no
   longer expose the system dock/sidebar route.
@@ -337,9 +357,11 @@ than ideal, but reliable for local work. Slimmer images are a later task.
 
 - No real auth-service, user database, signup, password validation, refresh
   tokens, or production identity provider.
-- Backend status updates are not role-gated yet.
-- Shipper workflow, reviews, restaurant order board, and realtime are simulated
-  in the frontend apps.
+- Backend authorization is still coarse: JWT roles gate the new board/assignment
+  routes, but there is no persisted restaurant ownership or shipper roster.
+- Reviews and realtime are still simulated in the frontend apps.
+- Cross-role order board names are fallback labels from IDs until a profile/user
+  source or restaurant-name enrichment exists.
 - `apps/web` frontend apps are not dockerized yet.
 - No committed seed script.
 - ESLint/Prettier are not configured; `lint` currently means TypeScript
@@ -363,6 +385,10 @@ pnpm --filter @food-delivery/web build
 docker compose up -d --build
 docker compose ps
 ```
+
+When checking individual Prisma-backed services on the host, run restaurant and
+order service lint/build commands sequentially. Running their `prisma generate`
+steps in parallel can clobber the shared host `@prisma/client`.
 
 Expected health endpoints:
 

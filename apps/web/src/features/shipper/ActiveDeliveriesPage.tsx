@@ -16,7 +16,7 @@ import { OrderStatus } from '@/lib/types';
 import { isApiError } from '@/services/context';
 import { useStore } from '@/store/useStore';
 import type { AdminOrderView } from '@/lib/types';
-import { itemsSummary, MockRoute, ShipperBackendNote } from './shared';
+import { itemsSummary, MockRoute } from './shared';
 
 const POLL_MS = 5000;
 
@@ -86,8 +86,6 @@ export function ActiveDeliveriesPage() {
         title="Đang giao"
         subtitle="Các đơn bạn đang trên đường giao tới khách."
       />
-
-      <ShipperBackendNote />
 
       {loading ? (
         <LoadingBlock label="Đang tải đơn đang giao…" />

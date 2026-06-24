@@ -28,7 +28,7 @@ import { formatVnd } from '@/lib/money';
 import { OrderStatus, type AdminOrderView } from '@/lib/types';
 import { isApiError } from '@/services/context';
 import { useStore } from '@/store/useStore';
-import { ExtendedFeatureNote, RestaurantSelect, useRestaurants } from './shared';
+import { RestaurantSelect, useRestaurants } from './shared';
 
 export function RestaurantDashboardPage() {
   const client = useStore((s) => s.client);
@@ -141,8 +141,6 @@ export function RestaurantDashboardPage() {
           </>
         }
       />
-
-      <ExtendedFeatureNote />
 
       {loadingList ? (
         <LoadingBlock label="Đang tải nhà hàng…" />

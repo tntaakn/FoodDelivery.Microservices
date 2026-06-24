@@ -33,6 +33,8 @@ model Order {
   cartId       String      @unique
   customerId   String
   restaurantId String
+  assignedShipperId   String?
+  assignedShipperName String?
   // Where the order is delivered (carried on the CartCheckoutEvent).
   deliveryAddress String
   status       OrderStatus @default(PENDING)
@@ -45,7 +47,9 @@ model Order {
   updatedAt    DateTime    @updatedAt
 
   @@index([customerId])
+  @@index([restaurantId])
   @@index([status])
+  @@index([assignedShipperId])
 }
 
 model OrderItem {

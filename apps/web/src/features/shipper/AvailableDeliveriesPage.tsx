@@ -7,7 +7,7 @@ import { formatVnd } from '@/lib/money';
 import { isApiError } from '@/services/context';
 import { useStore } from '@/store/useStore';
 import type { AdminOrderView } from '@/lib/types';
-import { formatDistanceKm, itemsSummary, ShipperBackendNote } from './shared';
+import { formatDistanceKm, itemsSummary } from './shared';
 
 const POLL_MS = 5000;
 
@@ -85,8 +85,6 @@ export function AvailableDeliveriesPage() {
         title="Đơn khả dụng"
         subtitle="Các đơn đã nấu xong, sẵn sàng để nhận giao."
       />
-
-      <ShipperBackendNote />
 
       <div className="mb-6 grid grid-cols-2 gap-4 sm:max-w-md">
         <Stat

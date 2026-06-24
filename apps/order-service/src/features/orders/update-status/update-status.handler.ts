@@ -16,8 +16,8 @@ export interface UpdateStatusResult {
  * domain (`order.changeStatus`) → an illegal move surfaces as 409.
  *
  * NB: role-based authorization (only a restaurant/admin advances status; only the
- * customer cancels) is a future refinement — for now any authenticated owner can
- * drive their own order's state machine.
+ * customer cancels) is still coarse here: customers remain owner-scoped, while
+ * operational roles can drive the same state machine for restaurant/shipper UI.
  */
 @CommandHandler(UpdateStatusCommand)
 export class UpdateStatusHandler
@@ -27,7 +27,8 @@ export class UpdateStatusHandler
 
   async execute(command: UpdateStatusCommand): Promise<UpdateStatusResult> {
     const order = await this.orders.findById(command.orderId);
-    if (order === null || order.customerId !== command.customerId) {
+    const canManage = canManageOrders(command.roles);
+    if (order === null || (!canManage && order.customerId !== command.customerId)) {
       throw new NotFoundException(`Không tìm thấy đơn hàng '${command.orderId}'.`);
     }
 
@@ -36,4 +37,8 @@ export class UpdateStatusHandler
 
     return { id: order.id, status: order.status };
   }
+}
+
+function canManageOrders(roles: readonly string[]): boolean {
+  return roles.includes('admin') || roles.includes('restaurant') || roles.includes('shipper');
 }
