@@ -129,12 +129,15 @@ In Settings:
 1. Keep Gateway URL as `http://localhost:5000`.
 
 Real login/register uses Keycloak Authorization Code + PKCE. The frontend keeps
-the Keycloak access token and refresh token in the local persisted session and
-sends the access token to the gateway. After callback success it best-effort
-calls `GET /api/v1/users/me` through the gateway so `user-profile-service` can
-upsert the app profile from the current Keycloak claims. Protected API calls
-automatically refresh the access token before it expires. The gateway CORS
-allow-list includes
+the Keycloak access token, refresh token, and id token in the local persisted
+session and sends the access token to the gateway. After callback success it
+best-effort calls `GET /api/v1/users/me` through the gateway so
+`user-profile-service` can upsert the app profile from the current Keycloak
+claims. A background timer refreshes the access token before it expires (which
+also keeps the Keycloak SSO session from idling out), and protected calls also
+refresh reactively before a request and on a 401. The stored id token is sent as
+`id_token_hint` on login and logout so Keycloak logs out silently instead of
+showing its confirmation page. The gateway CORS allow-list includes
 `http://localhost:3000`, `:3001`, `:3002`, and `:3003`.
 
 2026-06-24 Keycloak callback fix:
@@ -162,6 +165,50 @@ allow-list includes
   `food-delivery-web` has redirect URIs and web origins for ports 3000-3003,
   `pho1979` has realm role `restaurant`, and `shipperhung` has realm role
   `shipper`.
+
+2026-06-25 Keycloak login + session-refresh fix:
+
+- Two reported issues fixed: (1) normal login forced a Keycloak
+  "Do you want to log out?" page before a different account could sign in, and
+  (2) an active user was auto-logged-out mid-session when the access token
+  expired.
+- Root cause of (1): the login flow routed through the Keycloak
+  `end_session_endpoint` WITHOUT an `id_token_hint`. Keycloak shows the logout
+  confirmation page whenever a browser SSO session exists and no hint is sent,
+  even if the app itself thinks it is logged out. The app never stored the
+  `id_token`, so it could never provide the hint.
+- Fix for (1): `AuthUser` now carries `idToken` (persisted, and refreshed on
+  every token refresh). The login-time logout hop and the in-app logout pass it
+  as `id_token_hint`, so Keycloak logs out silently. In-app logout now always
+  performs RP-initiated logout to clear the Keycloak SSO session, keeping SSO and
+  the app session in sync, so the next login is clean even after an explicit
+  logout.
+- Root cause of (2): refresh was only reactive (before a request / on 401), and a
+  single transient refresh error hard-cleared the session. With the live realm
+  defaults (`accessTokenLifespan=300s`, `ssoSessionIdleTimeout=1800s`,
+  `ssoSessionMaxLifespan=36000s`), an idle gap past the access-token lifespan, or
+  any momentary refresh failure, logged the user out.
+- Fix for (2): a background timer (`features/auth/useTokenAutoRefresh.ts`,
+  mounted in `App`) refreshes ~30s before expiry and self-reschedules, which keeps
+  resetting the SSO idle timer so the session lives to the 10h max while a tab is
+  open. Store refresh is now single-flight (shared by the timer, the proactive
+  pre-request check, and the 401 retry). Refresh clears the session ONLY on a
+  definitive `invalid_grant`; transient errors (network/timeout/5xx/429) keep the
+  session and retry. A logout/login during an in-flight refresh no longer
+  resurrects the old session, and the 401 retry only re-sends when refresh
+  produced a genuinely new token.
+- Live local Keycloak checked on 2026-06-25: client `food-delivery-web` has
+  `post.logout.redirect.uris` = `/login*` on ports 3000-3003 (so `${origin}/login`
+  is an allowed post-logout redirect), `revokeRefreshToken` is `false` (refresh
+  tokens are not rotated), and PKCE is `S256`.
+- Files: `apps/web/src/lib/keycloak.ts`, `store/useStore.ts`,
+  `services/realClient.ts`, `features/auth/LoginScreen.tsx`,
+  `features/auth/useTokenAutoRefresh.ts`, `App.tsx`, `lib/types.ts`.
+- Known limitations: the four apps run on separate ports, so a FIRST login on a
+  second app (different `localStorage`) has no local `id_token` and may still show
+  the logout confirmation page once; logging out of the first app (which now
+  clears SSO) avoids it. Multi-tab token divergence is only possible if
+  `revokeRefreshToken` is enabled (currently off).
 
 Stop or reset:
 
@@ -519,10 +566,15 @@ files.
     `/login?kc_continue=1` to the authorization endpoint with `prompt=login`.
     This clears the previous Keycloak SSO account before showing the credential
     screen, so role-specific apps can switch from customer/admin to
-    restaurant/shipper accounts.
+    restaurant/shipper accounts. The stored `id_token` is passed as
+    `id_token_hint` on that logout hop so Keycloak logs out silently instead of
+    showing its "Do you want to log out?" confirmation page.
+  - Logout always performs RP-initiated logout (`end_session_endpoint` with
+    `id_token_hint`) to clear the Keycloak SSO session, so the next login is clean
+    and the confirmation page does not reappear.
   - `/auth/callback` exchanges the code for tokens, extracts roles, verifies
     that the token has the current app's role, then stores the access token,
-    refresh token, and access-token expiry in Zustand for gateway calls.
+    refresh token, id token, and access-token expiry in Zustand for gateway calls.
   - The callback page is guarded as a one-shot effect because React StrictMode in
     dev can run `useEffect` twice; without the guard the first pass consumes the
     PKCE session and the second pass reports an invalid/expired state.
@@ -534,13 +586,19 @@ files.
   - The old sample-account bypass button was removed. Protected frontend calls
     require a Keycloak access token; persisted legacy demo sessions are discarded
     on app load.
-  - Protected API calls automatically refresh Keycloak access tokens when the
-    stored expiry is within 30 seconds. If a gateway request still returns 401,
-    the real client refreshes once and retries the request. Concurrent protected
-    requests share one refresh promise to avoid reusing a rotating refresh token.
-    If refresh fails, the local auth/cart state is cleared and the user must log
-    in again. Persisted sessions without a refresh token are discarded on app
-    load.
+  - The session is kept alive proactively: a background timer
+    (`useTokenAutoRefresh`, mounted once in `App`) refreshes the access token ~30s
+    before expiry and self-reschedules, which also keeps Keycloak's SSO idle timer
+    from expiring while a tab is open. Protected calls additionally refresh
+    reactively when the stored expiry is within 30 seconds, and retry once on a
+    401 (only re-sending when refresh produced a new token).
+  - All refresh paths (timer, proactive, 401 retry) go through a single-flight
+    refresh in the store so concurrent callers never reuse a rotating refresh
+    token. Refresh clears the session ONLY on a definitive `invalid_grant`;
+    transient errors (network/timeout/5xx/429) keep the session and are retried,
+    so a momentary blip no longer logs the user out. A logout/login during an
+    in-flight refresh does not resurrect the old session.
+  - Persisted sessions without a refresh token are discarded on app load.
 - `system` runs on port 3000. It keeps login, only permits the `admin` role, and
   routes to `/system` by default. It has two main screens:
   - Admin Dashboard (`/admin`) for managing demo users, restaurants, and shippers.
@@ -675,6 +733,22 @@ and direct order-service calls with trusted `x-user-*` headers:
   status `DELIVERING`; the DB row had both handoff timestamps.
 - Temporary order/chat/profile read-model test rows were removed afterwards.
 
+2026-06-25 Keycloak login/refresh fix verification performed:
+
+```bash
+pnpm --filter @food-delivery/web lint     # tsc --noEmit, passes
+pnpm --filter @food-delivery/web build    # tsc + vite build, passes
+```
+
+- Live Keycloak (`quay.io/keycloak/keycloak:25.0.6`) confirmed up; admin API
+  checked client `food-delivery-web` post-logout redirect URIs (`/login*` on
+  3000-3003), `revokeRefreshToken=false`, and realm lifespans
+  (`accessTokenLifespan=300`, `ssoSessionIdleTimeout=1800`,
+  `ssoSessionMaxLifespan=36000`).
+- The change is frontend-only; no backend service or realm file was modified. A
+  full browser login/logout/idle walkthrough still needs a manual pass with the
+  Vite apps running against the live gateway + Keycloak.
+
 2026-06-25 seed/auth-refresh verification performed:
 
 ```bash
@@ -730,6 +804,18 @@ Expected health endpoints:
   new login if the browser still has an older persisted session without a
   refresh token. New Keycloak sessions store the refresh token and auto-refresh
   expired access tokens.
+- Auto-logout while actively using the app: should no longer happen. The
+  background timer (`useTokenAutoRefresh`) refreshes before the access token
+  expires and resets the Keycloak SSO idle window. If a user is still logged out
+  mid-session, check the refresh actually returns 200 (DevTools → token endpoint)
+  and that the failure is not a real `invalid_grant` (only that clears the
+  session); transient 5xx/429/network errors are retried, not logged out. After
+  `ssoSessionMaxLifespan` (10h by default) a fresh login is expected.
+- Keycloak still shows a "Do you want to log out?" page: this happens only when
+  no `id_token_hint` is available — e.g. a legacy persisted session from before
+  the id-token change, or the FIRST login on a second app port (separate
+  `localStorage`, so it has no stored `id_token`). Log in once on that app (or log
+  out of the other app, which now clears SSO) and subsequent logins are silent.
 - Keycloak callback stays on `Đang hoàn tất đăng nhập ...`: rebuild/restart the
   Vite app so the callback fix is loaded, then check the rendered error message.
   The token exchange has a 15 second timeout; if it reports redirect/origin
@@ -738,11 +824,12 @@ Expected health endpoints:
   `docker compose down -v` only when you intentionally want to reset local
   Keycloak/data volumes.
 - Keycloak login only asks for the old account's password: the browser still has
-  a Keycloak SSO session. The login flow now clears it through the logout
-  endpoint first. If Keycloak shows `Invalid redirect uri` during that hop,
-  update client `food-delivery-web` so Valid post logout redirect URIs include
-  `http://localhost:3000/login*`, `:3001/login*`, `:3002/login*`, and
-  `:3003/login*`, or reset volumes to re-import the updated realm file.
+  a Keycloak SSO session. The login flow clears it through the logout endpoint
+  first (silently when an `id_token_hint` is available). If Keycloak shows
+  `Invalid redirect uri` during that hop, update client `food-delivery-web` so
+  Valid post logout redirect URIs include `http://localhost:3000/login*`,
+  `:3001/login*`, `:3002/login*`, and `:3003/login*`, or reset volumes to
+  re-import the updated realm file.
 - Frontend CORS error: the app origin must be in gateway `CORS_ORIGINS`.
   Compose allows `http://localhost:3000`, `:3001`, `:3002`, and `:3003`.
 - Host-run service binds the wrong port: an ambient shell `PORT` can override

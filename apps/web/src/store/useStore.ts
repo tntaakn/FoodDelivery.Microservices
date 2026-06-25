@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { DEFAULT_GATEWAY_URL, LS_KEYS } from '@/lib/constants';
 import { nextSeq } from '@/lib/ids';
-import { refreshKeycloakAuth } from '@/lib/keycloak';
+import { KeycloakTokenError, keycloakLogoutUrl, refreshKeycloakAuth } from '@/lib/keycloak';
 import type { AuthUser, CartView } from '@/lib/types';
 import { ApiClient } from '@/services/apiClient';
 import type { ApiRuntime } from '@/services/context';
@@ -55,6 +55,11 @@ interface StoreState {
 export const useStore = create<StoreState>()(
   persist(
     (set, get) => {
+      // Single-flight refresh shared by every caller (background timer, proactive
+      // pre-request check, and 401 retry). Without this, concurrent refreshes can
+      // reuse a rotating refresh token and Keycloak revokes the whole session.
+      let refreshInFlight: Promise<AuthUser | null> | null = null;
+
       // The runtime reads fresh state via get() so the single ApiClient instance
       // always sees the current auth/settings, and writes through actions.
       const rt: ApiRuntime = {
@@ -83,18 +88,45 @@ export const useStore = create<StoreState>()(
         setGatewayUrl: (gatewayUrl) => set({ gatewayUrl }),
 
         login: (auth) => set({ auth }),
-        logout: () => set({ auth: null, cart: null }),
+        logout: () => {
+          const idToken = get().auth?.idToken;
+          set({ auth: null, cart: null });
+          // Always clear the Keycloak SSO session so the next login is clean and
+          // can switch accounts. id_token_hint (when present) makes it silent;
+          // without it Keycloak may show its logout page once, but the SSO session
+          // is still cleared either way.
+          window.location.assign(keycloakLogoutUrl(idToken));
+        },
         refreshAuth: async () => {
-          const auth = get().auth;
-          if (!auth?.refreshToken) return null;
-          try {
-            const refreshed = await refreshKeycloakAuth(auth);
-            set({ auth: refreshed });
-            return refreshed;
-          } catch {
-            set({ auth: null, cart: null });
-            return null;
-          }
+          if (refreshInFlight) return refreshInFlight;
+          const run = async (): Promise<AuthUser | null> => {
+            const auth = get().auth;
+            if (!auth?.refreshToken) return null;
+            try {
+              const refreshed = await refreshKeycloakAuth(auth);
+              // If logout (or a different login) happened while we were awaiting
+              // Keycloak, do not resurrect the session we just refreshed.
+              if (get().auth?.refreshToken !== auth.refreshToken) return null;
+              set({ auth: refreshed });
+              return refreshed;
+            } catch (error) {
+              if (error instanceof KeycloakTokenError && error.transient) {
+                // Network/timeout/5xx/429: keep the session and let the caller or
+                // the background timer retry instead of logging the user out.
+                return get().auth;
+              }
+              // invalid_grant: refresh token is dead. Clear only if this is still
+              // the same session (guard against a concurrent logout/login).
+              if (get().auth?.refreshToken === auth.refreshToken) {
+                set({ auth: null, cart: null });
+              }
+              return null;
+            }
+          };
+          refreshInFlight = run().finally(() => {
+            refreshInFlight = null;
+          });
+          return refreshInFlight;
         },
 
         setSelectedRestaurant: (selectedRestaurantId) => set({ selectedRestaurantId }),

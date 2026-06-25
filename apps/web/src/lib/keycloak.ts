@@ -34,10 +34,28 @@ interface AuthResult {
   returnPath: string;
 }
 
+/**
+ * Error from the Keycloak token endpoint. `transient` marks failures that are
+ * worth retrying (network/timeout/5xx) and must NOT log the user out; a
+ * non-transient error (e.g. `invalid_grant`) means the refresh token is truly
+ * dead and the session should be cleared.
+ */
+export class KeycloakTokenError extends Error {
+  constructor(
+    message: string,
+    readonly transient: boolean,
+    readonly code?: string,
+  ) {
+    super(message);
+    this.name = 'KeycloakTokenError';
+  }
+}
+
 export async function startKeycloakAuth(
   mode: AuthMode,
   appRole: Role,
   returnPath: string,
+  idTokenHint?: string,
 ): Promise<void> {
   const codeVerifier = randomBase64Url(32);
   const state = randomBase64Url(24);
@@ -45,11 +63,23 @@ export async function startKeycloakAuth(
   sessionStorage.setItem(OIDC_SESSION_KEY, JSON.stringify(session));
 
   if (mode === 'login') {
-    window.location.assign(logoutUrl(loginContinueUrl()));
+    // Clear any browser Keycloak SSO session first so the user can switch
+    // accounts. Passing id_token_hint makes Keycloak log out silently instead
+    // of showing the "Do you want to log out?" confirmation page.
+    window.location.assign(logoutUrl(loginContinueUrl(), idTokenHint));
     return;
   }
 
   window.location.assign(await authorizationUrl(mode, session));
+}
+
+/**
+ * RP-initiated logout URL that returns to the app's `/login`. Passing the stored
+ * id_token as `id_token_hint` clears the Keycloak SSO session without the logout
+ * confirmation page, keeping the SSO session in sync with the app session.
+ */
+export function keycloakLogoutUrl(idTokenHint: string | undefined): string {
+  return logoutUrl(`${window.location.origin}/login`, idTokenHint);
 }
 
 export async function continueKeycloakLogin(): Promise<void> {
@@ -64,11 +94,12 @@ function loginContinueUrl(): string {
   return `${window.location.origin}/login?${OIDC_CONTINUE_PARAM}=1`;
 }
 
-function logoutUrl(postLogoutRedirectUri: string): string {
+function logoutUrl(postLogoutRedirectUri: string, idTokenHint?: string): string {
   const params = new URLSearchParams({
     client_id: KEYCLOAK_CLIENT_ID,
     post_logout_redirect_uri: postLogoutRedirectUri,
   });
+  if (idTokenHint) params.set('id_token_hint', idTokenHint);
   return `${issuerUrl()}/protocol/openid-connect/logout?${params}`;
 }
 
@@ -163,16 +194,30 @@ async function requestToken(body: URLSearchParams): Promise<TokenResponse> {
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {
-      throw new Error('Keycloak token endpoint không phản hồi. Hãy kiểm tra Keycloak đang chạy và client webOrigins/redirectUris đúng.');
+      throw new KeycloakTokenError(
+        'Keycloak token endpoint không phản hồi. Hãy kiểm tra Keycloak đang chạy và client webOrigins/redirectUris đúng.',
+        true,
+      );
     }
-    throw error;
+    // Network/CORS failure — transient, keep the session and let a retry recover.
+    throw new KeycloakTokenError((error as Error).message, true);
   } finally {
     window.clearTimeout(timeoutId);
   }
 
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(parseTokenError(text) ?? `Keycloak token endpoint returned ${response.status}.`);
+    const code = parseTokenErrorCode(text);
+    // Only an explicit `invalid_grant` means the refresh token is truly dead and
+    // the session must be cleared. Everything else — 5xx hiccups, 429 rate limits,
+    // and other 4xx — is treated as transient so a temporary error never logs the
+    // user out; the caller/background timer just retries.
+    const transient = code !== 'invalid_grant';
+    throw new KeycloakTokenError(
+      parseTokenError(text) ?? `Keycloak token endpoint returned ${response.status}.`,
+      transient,
+      code,
+    );
   }
   return (await response.json()) as TokenResponse;
 }
@@ -194,6 +239,7 @@ function authUserFromToken(token: TokenResponse, previous?: AuthUser): AuthUser 
     roles: extractRoles(claims),
     accessToken: token.access_token,
     refreshToken: token.refresh_token ?? previous?.refreshToken,
+    idToken: token.id_token ?? previous?.idToken,
     accessTokenExpiresAt: accessTokenExpiresAt(token, claims),
   };
 }
@@ -214,6 +260,17 @@ function parseTokenError(text: string): string | null {
     return firstString(body.error_description, body.error);
   } catch {
     return text;
+  }
+}
+
+/** The OAuth2 `error` code (e.g. `invalid_grant`) if the body is a JSON error. */
+function parseTokenErrorCode(text: string): string | undefined {
+  if (!text) return undefined;
+  try {
+    const body = JSON.parse(text) as { error?: unknown };
+    return typeof body.error === 'string' ? body.error : undefined;
+  } catch {
+    return undefined;
   }
 }
 

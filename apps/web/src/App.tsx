@@ -7,6 +7,7 @@ import { Button, EmptyState } from '@/components/ui';
 import { Toaster } from '@/components/ui/Toaster';
 import { AuthCallbackPage } from '@/features/auth/AuthCallbackPage';
 import { LoginScreen } from '@/features/auth/LoginScreen';
+import { useTokenAutoRefresh } from '@/features/auth/useTokenAutoRefresh';
 import { AdminDashboardPage } from '@/features/admin/AdminDashboardPage';
 import { ChatPage } from '@/features/chat';
 import { SystemPage } from '@/features/system/SystemPage';
@@ -60,6 +61,7 @@ function NotFound() {
 export default function App() {
   const auth = useStore((s) => s.auth);
   const hasAppRole = hasAppSession(auth);
+  useTokenAutoRefresh();
 
   return (
     <>

@@ -44,8 +44,6 @@ function serviceFor(path: string): string {
  * layer until a restaurant review backend is introduced.
  */
 export class RealClient {
-  private refreshPromise: Promise<ReturnType<ApiRuntime['getAuth']>> | null = null;
-
   constructor(private readonly rt: ApiRuntime) {}
 
   private async request<T>({ method, path, body, auth }: RequestOptions): Promise<T> {
@@ -53,11 +51,13 @@ export class RealClient {
     const url = `${base}${path}`;
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     let authDetail = 'public';
+    let sentToken: string | undefined;
 
     if (auth) {
       const user = await this.getAuthForRequest();
       if (!user) throw apiError(401, 'Unauthorized', 'Cần đăng nhập.');
       if (user.accessToken) {
+        sentToken = user.accessToken;
         headers.Authorization = `Bearer ${user.accessToken}`;
         authDetail = 'Authorization: Bearer <Keycloak JWT>';
       } else {
@@ -94,8 +94,11 @@ export class RealClient {
     }
 
     if (auth && res.status === 401 && this.rt.getAuth()?.refreshToken) {
-      const refreshed = await this.refreshAuth();
-      if (refreshed?.accessToken) {
+      const refreshed = await this.rt.refreshAuth();
+      // Only retry when refresh produced a genuinely new token. A transient
+      // refresh failure returns the same (stale) session, and retrying with the
+      // same token would just 401 again.
+      if (refreshed?.accessToken && refreshed.accessToken !== sentToken) {
         headers.Authorization = `Bearer ${refreshed.accessToken}`;
         authDetail = 'Authorization: Bearer <refreshed Keycloak JWT>';
         try {
@@ -170,18 +173,10 @@ export class RealClient {
     const user = this.rt.getAuth();
     if (!user) return null;
     if (user.refreshToken && shouldRefreshAccessToken(user)) {
-      return this.refreshAuth();
+      // The store de-duplicates concurrent refreshes into one in-flight request.
+      return this.rt.refreshAuth();
     }
     return user;
-  }
-
-  private async refreshAuth(): Promise<ReturnType<ApiRuntime['getAuth']>> {
-    if (!this.refreshPromise) {
-      this.refreshPromise = this.rt.refreshAuth().finally(() => {
-        this.refreshPromise = null;
-      });
-    }
-    return this.refreshPromise;
   }
 
   /* restaurant-service */

@@ -38,7 +38,9 @@ export function LoginScreen() {
 
   const beginKeycloak = (mode: 'login' | 'register') => {
     setPending(mode);
-    startKeycloakAuth(mode, appRole, app.home).catch(() => {
+    // Pass the current id_token (if any) so the login-time logout hop is silent.
+    const idTokenHint = useStore.getState().auth?.idToken;
+    startKeycloakAuth(mode, appRole, app.home, idTokenHint).catch(() => {
       setPending(null);
       toast('error', 'Không mở được Keycloak. Hãy kiểm tra docker compose đã chạy.');
     });

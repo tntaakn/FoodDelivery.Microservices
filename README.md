@@ -180,11 +180,18 @@ In any frontend app, open Settings and use:
 Login/register uses Keycloak Authorization Code + PKCE. Registration is exposed
 from the customer app; restaurant, shipper, and admin use the seeded accounts
 above. After login/register, the frontend best-effort syncs the current
-Keycloak identity to `user-profile-service` through the gateway. Protected API
-calls automatically refresh expired Keycloak access tokens with the stored
-refresh token, then retry once if a gateway request still returns 401.
-Login buttons clear any previous local Keycloak SSO session before showing the
-credential screen, so role-specific apps can switch accounts cleanly.
+Keycloak identity to `user-profile-service` through the gateway.
+
+The session stays alive on its own: a background timer refreshes the access
+token shortly before it expires, which also keeps the Keycloak SSO session from
+idling out, so an active user is no longer logged out mid-session. Refresh
+failures only sign the user out on a definitive `invalid_grant`; transient
+network/timeout/5xx/429 errors keep the session and retry.
+
+Login and logout clear the Keycloak SSO session by passing the stored
+`id_token` as `id_token_hint`, so switching to a different account no longer
+forces the "Do you want to log out?" confirmation page. Logout also clears the
+SSO session so the next login is clean.
 
 The Keycloak callback has explicit error handling and a token-exchange timeout,
 so redirect/origin/role issues should render an error screen instead of hanging

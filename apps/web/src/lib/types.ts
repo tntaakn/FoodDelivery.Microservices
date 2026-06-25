@@ -185,6 +185,8 @@ export interface AuthUser {
   roles: Role[];
   accessToken?: string;
   refreshToken?: string;
+  /** Kept so logout/login can pass it as `id_token_hint` for a silent Keycloak logout. */
+  idToken?: string;
   accessTokenExpiresAt?: number;
 }
 
