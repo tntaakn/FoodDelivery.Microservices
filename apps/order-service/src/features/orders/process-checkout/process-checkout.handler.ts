@@ -6,6 +6,8 @@ import { OrderStatus, PaymentMethod } from '@food-delivery/shared-types';
 import { Order } from '../../../domain/order/order.entity';
 import { OrderRepository } from '../../../domain/order/order.repository';
 import { PaymentClient } from '../../../domain/payment/payment.client';
+import { OrderProfileEventPublisher } from '../../../infrastructure/messaging/order-profile-event.publisher';
+import { toOrderCreatedEvent } from '../order-profile-events';
 import { ProcessCheckoutCommand } from './process-checkout.command';
 
 /**
@@ -30,6 +32,7 @@ export class ProcessCheckoutHandler
   constructor(
     private readonly orders: OrderRepository,
     private readonly payments: PaymentClient,
+    private readonly profileEvents: OrderProfileEventPublisher,
   ) {}
 
   async execute(command: ProcessCheckoutCommand): Promise<void> {
@@ -79,6 +82,9 @@ export class ProcessCheckoutHandler
       this.logger.log(
         `Đã tạo đơn ${order.id} từ cart ${event.cartId} cho khách ${event.customerId} ` +
           `(${order.items.length} món, tổng ${order.totalMinor} VND, ${order.paymentMethod}).`,
+      );
+      await this.profileEvents.publishOrderCreated(
+        toOrderCreatedEvent(order, randomUUID(), new Date().toISOString()),
       );
     } else {
       this.logger.warn(

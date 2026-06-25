@@ -1,5 +1,6 @@
-import { Inbox, MapPin } from 'lucide-react';
+import { Inbox, MapPin, MessageCircle } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Button,
   Card,
@@ -18,7 +19,7 @@ import {
 } from '@/lib/constants';
 import { formatRelative } from '@/lib/format';
 import { formatVnd } from '@/lib/money';
-import { OrderStatus, type AdminOrderView } from '@/lib/types';
+import { ChatConversationKind, OrderStatus, type AdminOrderView } from '@/lib/types';
 import { isApiError } from '@/services/context';
 import { useStore } from '@/store/useStore';
 import { RestaurantSelect, useRestaurants } from './shared';
@@ -40,6 +41,7 @@ function itemsSummary(order: AdminOrderView): string {
 export function IncomingOrdersPage() {
   const client = useStore((s) => s.client);
   const toast = useStore((s) => s.toast);
+  const navigate = useNavigate();
 
   const { restaurants, loading: loadingList, selectedRestaurantId, setSelectedRestaurant } =
     useRestaurants();
@@ -49,6 +51,7 @@ export function IncomingOrdersPage() {
   const [activeTab, setActiveTab] = useState<OrderStatus>(OrderStatus.PENDING);
   // Track the exact (order, transition) in flight so only the clicked button spins.
   const [acting, setActing] = useState<{ id: string; next: OrderStatus } | null>(null);
+  const [chatting, setChatting] = useState<string | null>(null);
   const aliveRef = useRef(true);
 
   useEffect(() => {
@@ -121,14 +124,42 @@ export function IncomingOrdersPage() {
   const act = async (order: AdminOrderView, next: OrderStatus) => {
     setActing({ id: order.id, next });
     try {
-      await client.adminUpdateOrderStatus(order.id, next);
+      const result = await client.adminUpdateOrderStatus(order.id, next);
       await refresh(false);
-      toast('success', `Đơn đã chuyển sang "${STATUS_META[next].label}".`);
+      if (next === OrderStatus.DELIVERING && result.status !== OrderStatus.DELIVERING) {
+        toast('success', 'Đã xác nhận giao món cho tài xế. Chờ tài xế xác nhận đã nhận hàng.');
+      } else {
+        toast('success', `Đơn đã chuyển sang "${STATUS_META[result.status].label}".`);
+      }
     } catch (e) {
       if (isApiError(e)) toast('error', e.message);
       else toast('error', 'Có lỗi xảy ra');
     } finally {
       if (aliveRef.current) setActing(null);
+    }
+  };
+
+  const openShipperChat = async (order: AdminOrderView) => {
+    if (!order.assignedShipperId) return;
+    setChatting(order.id);
+    try {
+      const conversations = await client.listConversations({
+        orderId: order.id,
+        restaurantId: order.restaurantId,
+      });
+      const conversation = conversations.find(
+        (item) => item.kind === ChatConversationKind.SHIPPER_RESTAURANT,
+      );
+      if (!conversation) {
+        toast('info', 'Hội thoại đang được mở tự động, vui lòng thử lại sau vài giây.');
+        return;
+      }
+      navigate(`/restaurant/messages?conversationId=${conversation.id}`);
+    } catch (e) {
+      if (isApiError(e)) toast('error', e.message);
+      else toast('error', 'Có lỗi xảy ra');
+    } finally {
+      if (aliveRef.current) setChatting(null);
     }
   };
 
@@ -177,7 +208,20 @@ export function IncomingOrdersPage() {
           ) : (
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               {visible.map((order) => {
-                const transitions = allowedTransitions('restaurant', order.status);
+                const transitions = allowedTransitions('restaurant', order.status).filter(
+                  (next) =>
+                    next !== OrderStatus.DELIVERING ||
+                    (order.assignedShipperId !== null &&
+                      order.restaurantHandoffConfirmedAt === null),
+                );
+                const handoffText =
+                  order.status === OrderStatus.COOKING && order.assignedShipperId
+                    ? order.restaurantHandoffConfirmedAt
+                      ? 'Nhà hàng đã giao món. Đang chờ tài xế xác nhận đã nhận hàng.'
+                      : order.shipperPickupConfirmedAt
+                        ? 'Tài xế đã xác nhận nhận hàng. Bấm “Đã giao cho tài xế” để chuyển sang đang giao.'
+                        : 'Tài xế đã nhận đơn và đang đến lấy hàng.'
+                    : null;
                 return (
                   <Card key={order.id}>
                     <CardBody>
@@ -195,6 +239,12 @@ export function IncomingOrdersPage() {
 
                       <p className="mt-3 text-sm text-slate-700">{itemsSummary(order)}</p>
 
+                      {handoffText && (
+                        <p className="mt-2 rounded-md bg-sky-50 px-3 py-2 text-xs text-sky-700">
+                          {handoffText}
+                        </p>
+                      )}
+
                       <p className="mt-2 flex items-start gap-1.5 text-xs text-slate-500">
                         <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
                         <span>{order.deliveryAddress}</span>
@@ -204,8 +254,19 @@ export function IncomingOrdersPage() {
                         <span className="text-base font-semibold text-slate-900">
                           {formatVnd(order.totalMinor)}
                         </span>
-                        {transitions.length > 0 && (
+                        {(order.assignedShipperId || transitions.length > 0) && (
                           <div className="flex items-center gap-2">
+                            {order.assignedShipperId && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                loading={chatting === order.id}
+                                onClick={() => void openShipperChat(order)}
+                              >
+                                <MessageCircle className="h-4 w-4" />
+                                Tài xế
+                              </Button>
+                            )}
                             {transitions.map((next) => (
                               <Button
                                 key={next}
@@ -215,7 +276,9 @@ export function IncomingOrdersPage() {
                                 disabled={acting?.id === order.id && acting?.next !== next}
                                 onClick={() => act(order, next)}
                               >
-                                {TRANSITION_LABEL[next] ?? STATUS_META[next].label}
+                                {next === OrderStatus.DELIVERING
+                                  ? 'Đã giao cho tài xế'
+                                  : TRANSITION_LABEL[next] ?? STATUS_META[next].label}
                               </Button>
                             ))}
                           </div>

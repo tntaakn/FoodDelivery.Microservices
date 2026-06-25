@@ -18,13 +18,16 @@
  *   NOT protect against a publisher emitting two messages for one business
  *   action — for that, dedupe on the business key noted on each event.
  */
-import type { LineItem, PaymentMethod } from '@food-delivery/shared-types';
+import type { LineItem, OrderStatus, PaymentMethod } from '@food-delivery/shared-types';
 
 /** Routing keys / patterns used on the message broker. */
 export const EVENT_PATTERNS = {
   CART_CHECKOUT: 'cart.checkout',
   PAYMENT_COMPLETED: 'payment.completed',
+  DELIVERY_ASSIGNED: 'delivery.assigned',
+  ORDER_CLOSED: 'order.closed',
   ORDER_CREATED: 'order.created',
+  ORDER_STATUS_CHANGED: 'order.status.changed',
   MENU_ITEM_UPDATED: 'menu.item.updated',
 } as const;
 
@@ -56,7 +59,8 @@ export interface CartCheckoutEvent {
 
 /**
  * Emitted by payment-service after a trusted payment provider callback confirms
- * a successful payment. Consumed by order-service to release the order to COOKING.
+ * a successful payment. Consumed by order-service to release the order to COOKING
+ * (the restaurant preparing state).
  */
 export interface PaymentCompletedEvent {
   eventId: string;
@@ -73,7 +77,41 @@ export interface PaymentCompletedEvent {
 }
 
 /**
- * Emitted by order-service once an Order has been persisted (initial PENDING state).
+ * Emitted by order-service when a shipper claims an order.
+ * Consumed by chat-service to open the two allowed order-scoped conversations:
+ * shipper/customer and shipper/restaurant.
+ *
+ * Idempotency: `(orderId, kind)` is the business dedup key in chat-service.
+ */
+export interface DeliveryAssignedEvent {
+  eventId: string;
+  orderId: string;
+  customerId: string;
+  restaurantId: string;
+  shipperId: string;
+  shipperName?: string;
+  occurredAt: string;
+}
+
+/**
+ * Emitted by order-service when an order reaches a terminal status.
+ * Consumed by chat-service to close all conversations for the order.
+ *
+ * Idempotency: closing by `orderId` is naturally idempotent.
+ */
+export interface OrderClosedEvent {
+  eventId: string;
+  orderId: string;
+  status: Extract<OrderStatus, 'COMPLETED' | 'CANCELLED'>;
+  occurredAt: string;
+}
+
+/**
+ * Emitted by order-service once an Order has been persisted.
+ *
+ * Consumers that maintain user history can store this as a compact immutable-ish
+ * snapshot. `status` is the persisted status at creation time: COD orders may
+ * already be COOKING/preparing, while VNPAY orders stay PENDING until payment completes.
  */
 export interface OrderCreatedEvent {
   eventId: string;
@@ -82,8 +120,40 @@ export interface OrderCreatedEvent {
   cartId: string;
   customerId: string;
   restaurantId: string;
+  status: OrderStatus;
+  paymentMethod: PaymentMethod;
   /** Total in integer VND (see "Money" convention above). */
   totalMinor: number;
+  /** Where the order should be delivered. */
+  deliveryAddress: string;
+  /** Frozen order lines at checkout time. */
+  items: LineItem[];
+  /** ISO-8601 UTC timestamp set by the publisher. */
+  occurredAt: string;
+}
+
+/**
+ * Emitted by order-service after an Order status change is persisted.
+ *
+ * The payload repeats the compact order snapshot instead of only the delta. This
+ * lets read-model consumers upsert idempotently and recover if they missed the
+ * original order.created event in a local dev reset.
+ */
+export interface OrderStatusChangedEvent {
+  eventId: string;
+  orderId: string;
+  cartId: string;
+  customerId: string;
+  restaurantId: string;
+  previousStatus: OrderStatus;
+  status: OrderStatus;
+  paymentMethod: PaymentMethod;
+  /** Total in integer VND (see "Money" convention above). */
+  totalMinor: number;
+  /** Where the order should be delivered. */
+  deliveryAddress: string;
+  /** Frozen order lines at checkout time. */
+  items: LineItem[];
   /** ISO-8601 UTC timestamp set by the publisher. */
   occurredAt: string;
 }

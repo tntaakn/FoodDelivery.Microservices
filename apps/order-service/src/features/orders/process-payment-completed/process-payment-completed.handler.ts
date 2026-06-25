@@ -1,8 +1,11 @@
 import { Logger } from '@nestjs/common';
 import { CommandHandler, type ICommandHandler } from '@nestjs/cqrs';
+import { randomUUID } from 'crypto';
 import { OrderStatus } from '@food-delivery/shared-types';
 import { OrderRepository } from '../../../domain/order/order.repository';
 import { InvariantViolationError } from '../../../domain/shared/domain.error';
+import { OrderProfileEventPublisher } from '../../../infrastructure/messaging/order-profile-event.publisher';
+import { toOrderStatusChangedEvent } from '../order-profile-events';
 import { ProcessPaymentCompletedCommand } from './process-payment-completed.command';
 
 @CommandHandler(ProcessPaymentCompletedCommand)
@@ -11,7 +14,10 @@ export class ProcessPaymentCompletedHandler
 {
   private readonly logger = new Logger(ProcessPaymentCompletedHandler.name);
 
-  constructor(private readonly orders: OrderRepository) {}
+  constructor(
+    private readonly orders: OrderRepository,
+    private readonly profileEvents: OrderProfileEventPublisher,
+  ) {}
 
   async execute(command: ProcessPaymentCompletedCommand): Promise<void> {
     const { event } = command;
@@ -33,10 +39,19 @@ export class ProcessPaymentCompletedHandler
       return;
     }
 
+    const previousStatus = order.status;
     order.changeStatus(OrderStatus.COOKING);
     await this.orders.save(order);
+    await this.profileEvents.publishOrderStatusChanged(
+      toOrderStatusChangedEvent(
+        order,
+        previousStatus,
+        randomUUID(),
+        new Date().toISOString(),
+      ),
+    );
     this.logger.log(
-      `Đã xác nhận thanh toán ${event.provider} cho đơn ${order.id}; chuyển sang COOKING.`,
+      `Đã xác nhận thanh toán ${event.provider} cho đơn ${order.id}; chuyển sang COOKING/preparing.`,
     );
   }
 }

@@ -31,6 +31,34 @@ export const PaymentMethod = {
 
 export type PaymentMethod = (typeof PaymentMethod)[keyof typeof PaymentMethod];
 
+/** Order-scoped chat thread kinds owned by chat-service. */
+export const ChatConversationKind = {
+  SHIPPER_CUSTOMER: 'SHIPPER_CUSTOMER',
+  SHIPPER_RESTAURANT: 'SHIPPER_RESTAURANT',
+} as const;
+
+export type ChatConversationKind =
+  (typeof ChatConversationKind)[keyof typeof ChatConversationKind];
+
+/** Participant roles stored on chat messages. */
+export const ChatParticipantRole = {
+  CUSTOMER: 'CUSTOMER',
+  RESTAURANT: 'RESTAURANT',
+  SHIPPER: 'SHIPPER',
+} as const;
+
+export type ChatParticipantRole =
+  (typeof ChatParticipantRole)[keyof typeof ChatParticipantRole];
+
+/** Lifecycle of an order-scoped chat conversation. */
+export const ChatConversationStatus = {
+  OPEN: 'OPEN',
+  CLOSED: 'CLOSED',
+} as const;
+
+export type ChatConversationStatus =
+  (typeof ChatConversationStatus)[keyof typeof ChatConversationStatus];
+
 /** A line item shared between cart checkout and order creation. */
 export interface LineItem {
   menuItemId: string;

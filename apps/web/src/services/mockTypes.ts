@@ -53,6 +53,8 @@ export interface MockOrder {
   items: OrderItemView[];
   assignedShipperId: string | null;
   assignedShipperName: string | null;
+  restaurantHandoffConfirmedAt: string | null;
+  shipperPickupConfirmedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }

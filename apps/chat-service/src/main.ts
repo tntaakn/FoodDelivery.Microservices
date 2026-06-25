@@ -1,0 +1,47 @@
+import { Logger, ValidationPipe } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { NestFactory } from '@nestjs/core';
+import { type MicroserviceOptions, Transport } from '@nestjs/microservices';
+import { AppModule } from './app.module';
+import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
+import { parseIntEnv } from './common/util/parse-int-env';
+
+async function bootstrap(): Promise<void> {
+  const logger = new Logger('ChatService');
+  const app = await NestFactory.create(AppModule);
+
+  app.enableShutdownHooks();
+  app.setGlobalPrefix('api/v1', { exclude: ['health'] });
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    }),
+  );
+  app.useGlobalFilters(new PrismaExceptionFilter());
+
+  const config = app.get(ConfigService);
+  app.connectMicroservice<MicroserviceOptions>({
+    transport: Transport.RMQ,
+    options: {
+      urls: [config.getOrThrow<string>('RABBITMQ_URL')],
+      queue: config.get<string>(
+        'RABBITMQ_CHAT_LIFECYCLE_QUEUE',
+        'chat_lifecycle_queue',
+      ),
+      queueOptions: { durable: true },
+      noAck: false,
+      prefetchCount: parseIntEnv(config.get<string>('RABBITMQ_PREFETCH'), 1),
+    },
+  });
+
+  const port = config.get<number>('PORT') ?? 5005;
+  await app.listen(port);
+  await app.startAllMicroservices();
+
+  logger.log(`chat-service listening on http://localhost:${port}`);
+  logger.log('chat-service consuming chat lifecycle events from RabbitMQ.');
+}
+
+void bootstrap();

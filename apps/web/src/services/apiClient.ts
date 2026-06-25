@@ -1,6 +1,8 @@
 import {
   type AdminOrderView,
   type CartView,
+  type ChatMessageView,
+  type ConversationView,
   type CreateMenuDto,
   type CreateMenuItemDto,
   type CreateRestaurantDto,
@@ -11,6 +13,8 @@ import {
   type OrderSummaryView,
   type RestaurantListItem,
   type Review,
+  type UpdateStatusResult,
+  type UserProfileView,
 } from '@/lib/types';
 import { apiError, type ApiRuntime } from './context';
 import { MockBackend } from './mockBackend';
@@ -93,8 +97,8 @@ export class ApiClient {
     return this.real.getOrder(orderId);
   }
   /** Customer-driven status change (e.g. cancel). Owner-scoped on the real backend. */
-  async updateOrderStatus(orderId: string, status: OrderStatus): Promise<void> {
-    await this.real.updateOrderStatus(orderId, status);
+  updateOrderStatus(orderId: string, status: OrderStatus): Promise<UpdateStatusResult> {
+    return this.real.updateOrderStatus(orderId, status);
   }
 
   /* ── cross-role order routes (built) ──────────────────────────────────── */
@@ -109,8 +113,27 @@ export class ApiClient {
     const user = this.requireUser();
     await this.real.assignDelivery(orderId, user.name);
   }
-  async adminUpdateOrderStatus(orderId: string, status: OrderStatus): Promise<void> {
-    await this.real.updateOrderStatus(orderId, status);
+  adminUpdateOrderStatus(orderId: string, status: OrderStatus): Promise<UpdateStatusResult> {
+    return this.real.updateOrderStatus(orderId, status);
+  }
+
+  /* ── user-profile-service (built) ───────────────────────────────────── */
+
+  getMyProfile(): Promise<UserProfileView> {
+    return this.real.getMyProfile();
+  }
+
+  /* ── chat-service (built) ─────────────────────────────────────────────── */
+
+  listConversations(params?: { orderId?: string; restaurantId?: string }): Promise<ConversationView[]> {
+    return this.real.listConversations(params);
+  }
+  listMessages(conversationId: string): Promise<ChatMessageView[]> {
+    return this.real.listMessages(conversationId);
+  }
+  async sendMessage(conversationId: string, body: string): Promise<ChatMessageView> {
+    const user = this.requireUser();
+    return this.real.sendMessage(conversationId, body, user.name);
   }
 
   /* ── reviews (skipped backend feature) ───────────────────────────────── */

@@ -1,0 +1,62 @@
+// Chat bounded context — Prisma schema.
+// Stores order-scoped conversations between shipper/customer and
+// shipper/restaurant. It intentionally owns its own database.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum ChatConversationKind {
+  SHIPPER_CUSTOMER
+  SHIPPER_RESTAURANT
+}
+
+enum ChatParticipantRole {
+  CUSTOMER
+  RESTAURANT
+  SHIPPER
+}
+
+enum ChatConversationStatus {
+  OPEN
+  CLOSED
+}
+
+model Conversation {
+  id           String               @id @default(uuid())
+  orderId      String
+  kind         ChatConversationKind
+  status       ChatConversationStatus @default(OPEN)
+  customerId   String?
+  restaurantId String?
+  shipperId    String?
+  closedAt     DateTime?
+  messages     ChatMessage[]
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+
+  @@unique([orderId, kind])
+  @@index([status])
+  @@index([customerId])
+  @@index([restaurantId])
+  @@index([shipperId])
+}
+
+model ChatMessage {
+  id             String              @id @default(uuid())
+  conversation   Conversation        @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  conversationId String
+  senderId       String
+  senderRole     ChatParticipantRole
+  senderName     String?
+  body           String
+  createdAt      DateTime            @default(now())
+
+  @@index([conversationId, createdAt])
+  @@index([senderId])
+}

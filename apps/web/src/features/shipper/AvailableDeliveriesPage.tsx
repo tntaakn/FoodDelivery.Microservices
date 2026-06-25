@@ -58,7 +58,12 @@ export function AvailableDeliveriesPage() {
   );
 
   const myActiveCount = useMemo(
-    () => orders.filter((o) => o.status === 'DELIVERING' && o.assignedShipperId === auth?.sub).length,
+    () =>
+      orders.filter(
+        (o) =>
+          (o.status === 'COOKING' || o.status === 'DELIVERING') &&
+          o.assignedShipperId === auth?.sub,
+      ).length,
     [orders, auth],
   );
 
@@ -66,7 +71,7 @@ export function AvailableDeliveriesPage() {
     setAccepting(orderId);
     try {
       await client.assignDelivery(orderId);
-      toast('success', 'Đã nhận đơn — chuyển sang Đang giao.');
+      toast('success', 'Đã nhận đơn — hãy đến nhà hàng lấy hàng.');
       await load(false);
       navigate('/shipper/active');
     } catch (e) {
@@ -83,7 +88,7 @@ export function AvailableDeliveriesPage() {
       <PageHeader
         icon={<Package className="h-5 w-5" />}
         title="Đơn khả dụng"
-        subtitle="Các đơn đã nấu xong, sẵn sàng để nhận giao."
+        subtitle="Các đơn đang chuẩn bị và chưa có tài xế nhận."
       />
 
       <div className="mb-6 grid grid-cols-2 gap-4 sm:max-w-md">
@@ -107,7 +112,7 @@ export function AvailableDeliveriesPage() {
         <EmptyState
           icon={<Package className="h-10 w-10" />}
           title="Chưa có đơn nào sẵn sàng"
-          description="Chờ nhà hàng nấu xong, đơn mới sẽ xuất hiện ở đây."
+          description="Khi có đơn đang chuẩn bị và chưa có tài xế, đơn sẽ xuất hiện ở đây."
         />
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">

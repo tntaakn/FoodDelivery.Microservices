@@ -23,6 +23,8 @@ const ROUTES = {
   cart: ['api/v1/cart', 'api/v1/cart/*'],
   orders: ['api/v1/orders', 'api/v1/orders/*'],
   payments: ['api/v1/payments', 'api/v1/payments/*'],
+  chats: ['api/v1/chats', 'api/v1/chats/*'],
+  users: ['api/v1/users', 'api/v1/users/*'],
 } as const;
 
 /** Methods that mutate state — protected on the otherwise-public restaurant routes. */
@@ -59,13 +61,17 @@ export class AppModule implements NestModule {
     const cartUrl = this.config.getOrThrow<string>('CART_SERVICE_URL');
     const orderUrl = this.config.getOrThrow<string>('ORDER_SERVICE_URL');
     const paymentUrl = this.config.getOrThrow<string>('PAYMENT_SERVICE_URL');
+    const chatUrl = this.config.getOrThrow<string>('CHAT_SERVICE_URL');
+    const userProfileUrl = this.config.getOrThrow<string>('USER_PROFILE_SERVICE_URL');
 
     // ── 1) AuthN FIRST (registration order = execution order) ────────────────
     // Public:    GET /api/v1/restaurants/**  (browse restaurants & menus)
-    // Protected: everything on cart + orders, and any WRITE on restaurants.
+    // Protected: everything on cart + orders + chats, and any WRITE on restaurants.
     consumer.apply(JwtAuthMiddleware).forRoutes(
       ...ROUTES.cart.map((path) => ({ path, method: RequestMethod.ALL })),
       ...ROUTES.orders.map((path) => ({ path, method: RequestMethod.ALL })),
+      ...ROUTES.chats.map((path) => ({ path, method: RequestMethod.ALL })),
+      ...ROUTES.users.map((path) => ({ path, method: RequestMethod.ALL })),
       ...ROUTES.restaurants.flatMap((path) =>
         WRITE_METHODS.map((method) => ({ path, method })),
       ),
@@ -84,5 +90,11 @@ export class AppModule implements NestModule {
     consumer
       .apply(buildProxy({ name: 'payment', target: paymentUrl, timeoutMs }))
       .forRoutes(...ROUTES.payments);
+    consumer
+      .apply(buildProxy({ name: 'chat', target: chatUrl, timeoutMs }))
+      .forRoutes(...ROUTES.chats);
+    consumer
+      .apply(buildProxy({ name: 'user-profile', target: userProfileUrl, timeoutMs }))
+      .forRoutes(...ROUTES.users);
   }
 }

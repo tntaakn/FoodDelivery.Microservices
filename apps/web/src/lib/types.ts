@@ -23,6 +23,28 @@ export const PaymentMethod = {
 } as const;
 export type PaymentMethod = (typeof PaymentMethod)[keyof typeof PaymentMethod];
 
+export const ChatConversationKind = {
+  SHIPPER_CUSTOMER: 'SHIPPER_CUSTOMER',
+  SHIPPER_RESTAURANT: 'SHIPPER_RESTAURANT',
+} as const;
+export type ChatConversationKind =
+  (typeof ChatConversationKind)[keyof typeof ChatConversationKind];
+
+export const ChatParticipantRole = {
+  CUSTOMER: 'CUSTOMER',
+  RESTAURANT: 'RESTAURANT',
+  SHIPPER: 'SHIPPER',
+} as const;
+export type ChatParticipantRole =
+  (typeof ChatParticipantRole)[keyof typeof ChatParticipantRole];
+
+export const ChatConversationStatus = {
+  OPEN: 'OPEN',
+  CLOSED: 'CLOSED',
+} as const;
+export type ChatConversationStatus =
+  (typeof ChatConversationStatus)[keyof typeof ChatConversationStatus];
+
 /* ───────────────────────── restaurant-service ──────────────────────────── */
 
 /** GET /api/v1/restaurants */
@@ -127,6 +149,10 @@ export interface OrderDetailView {
   id: string;
   cartId: string;
   restaurantId: string;
+  assignedShipperId: string | null;
+  assignedShipperName: string | null;
+  restaurantHandoffConfirmedAt: string | null;
+  shipperPickupConfirmedAt: string | null;
   status: OrderStatus;
   paymentMethod: PaymentMethod;
   paymentUrl: string | null;
@@ -141,17 +167,49 @@ export interface UpdateStatusDto {
   status: OrderStatus;
 }
 
+export interface UpdateStatusResult {
+  id: string;
+  status: OrderStatus;
+}
+
 /* ───────────────────────── Frontend-only extended types ────────────────── */
 
 export type Role = 'admin' | 'customer' | 'restaurant' | 'shipper';
 export type AppFlavor = 'system' | 'customer' | 'restaurant' | 'shipper';
 
-/** The signed-in identity. `sub` becomes the JWT `sub` / `x-user-id`. */
+/** The signed-in identity. `sub` becomes the trusted `x-user-id` downstream. */
 export interface AuthUser {
   sub: string;
   name: string;
   email?: string;
   roles: Role[];
+  accessToken?: string;
+}
+
+export interface UserOrderStatsView {
+  totalOrders: number;
+  activeOrders: number;
+  completedOrders: number;
+  cancelledOrders: number;
+  totalSpentMinor: number;
+  averageCompletedOrderMinor: number;
+  lastOrderAt: string | null;
+  lastCompletedAt: string | null;
+  favoriteRestaurantId: string | null;
+  favoriteRestaurantOrderCount: number;
+}
+
+export interface UserProfileView {
+  userId: string;
+  email: string | null;
+  displayName: string | null;
+  phone: string | null;
+  defaultAddress: string | null;
+  roles: string[];
+  lastSeenAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  stats: UserOrderStatsView;
 }
 
 /** A cross-role order view used by restaurant and shipper boards. */
@@ -159,8 +217,33 @@ export interface AdminOrderView extends OrderDetailView {
   customerId: string;
   customerName: string;
   restaurantName: string;
-  assignedShipperId: string | null;
-  assignedShipperName: string | null;
+}
+
+/* ───────────────────────── chat-service ───────────────────────────────── */
+
+export interface ChatMessageView {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  senderRole: ChatParticipantRole;
+  senderName: string | null;
+  body: string;
+  createdAt: string;
+}
+
+export interface ConversationView {
+  id: string;
+  orderId: string;
+  kind: ChatConversationKind;
+  status: ChatConversationStatus;
+  customerId: string | null;
+  restaurantId: string | null;
+  shipperId: string | null;
+  closedAt: string | null;
+  messageCount: number;
+  lastMessage: ChatMessageView | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 /** A restaurant review (demo-only extension). */

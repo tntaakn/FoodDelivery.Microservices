@@ -28,6 +28,12 @@ import { RequestInspector } from '@/components/system/RequestInspector';
 import { ServiceTopology } from '@/components/system/ServiceTopology';
 
 const KINDS = Object.keys(KIND_META) as ActivityKind[];
+const FRONTEND_NODES = SERVICE_NODES.filter((node) => node.lane === 0);
+const BACKEND_SERVICE_NODES = SERVICE_NODES.filter((node) => node.kind === 'service');
+const DATABASE_NODES = SERVICE_NODES.filter((node) => node.kind === 'db');
+const INFRA_NODES = SERVICE_NODES.filter(
+  (node) => node.kind === 'identity' || node.kind === 'broker' || node.kind === 'cache',
+);
 
 function pct(ok: number, total: number): string {
   if (total === 0) return '100%';
@@ -115,44 +121,44 @@ export function SystemPage() {
         <Card>
           <CardHeader title="Ứng dụng & API" subtitle="Frontend ports và gateway traffic" />
           <CardBody>
-            <MetricRow label="Frontend apps" value="4" hint="3000 system · 3001 customer · 3002 restaurant · 3003 shipper" />
+            <MetricRow label="Frontend apps" value={FRONTEND_NODES.length} hint="3000 system · 3001 customer · 3002 restaurant · 3003 shipper" />
+            <MetricRow label="Backend services" value={BACKEND_SERVICE_NODES.length} hint="5001 restaurant · 5002 cart · 5003 order · 5004 payment · 5005 chat · 5006 user-profile" />
             <MetricRow label="API success rate" value={pct(metrics.successfulHttp, httpCount)} hint={`${metrics.successfulHttp}/${httpCount} HTTP ok`} />
             <MetricRow label="Độ trễ API trung bình" value={metrics.avgLatency ? `${metrics.avgLatency}ms` : '-'} hint="Tính từ request gateway trong phiên hiện tại" />
           </CardBody>
         </Card>
 
         <Card>
-          <CardHeader title="Hạ tầng" subtitle="Gateway, RabbitMQ, Redis và service runtime" />
+          <CardHeader title="Hạ tầng" subtitle="Keycloak, RabbitMQ, Redis và service runtime" />
           <CardBody>
             <MetricRow label="Service đã quan sát" value={metrics.knownServices.length} hint={`${metrics.healthyServices} service đang healthy`} />
+            <MetricRow label="Infra nodes" value={INFRA_NODES.length} hint="Keycloak · RabbitMQ · Redis" />
             <MetricRow label="Broker events" value={metrics.brokerOps.length} hint="Publish + consume qua RabbitMQ" />
             <MetricRow label="Redis operations" value={metrics.cacheOps.length} hint="Cart cache reads/writes" />
           </CardBody>
         </Card>
 
         <Card>
-          <CardHeader title="Cơ sở dữ liệu" subtitle="Restaurant DB và Order DB" />
+          <CardHeader title="Cơ sở dữ liệu" subtitle="Restaurant, Order, Chat và User Profile DB" />
           <CardBody>
             <MetricRow label="DB operations" value={metrics.dbOps.length} hint="SELECT/INSERT/UPDATE được log trong phiên" />
-            <MetricRow
-              label="restaurant-db"
-              value={metrics.dbOps.filter((e) => e.target === 'restaurant-db').length}
-              hint="PostgreSQL :5431"
-            />
-            <MetricRow
-              label="order-db"
-              value={metrics.dbOps.filter((e) => e.target === 'order-db').length}
-              hint="PostgreSQL :5532"
-            />
+            {DATABASE_NODES.map((node) => (
+              <MetricRow
+                key={node.id}
+                label={node.label}
+                value={metrics.dbOps.filter((e) => e.target === node.id).length}
+                hint={`PostgreSQL :${node.port}`}
+              />
+            ))}
           </CardBody>
         </Card>
       </div>
 
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="App ports" value="3000-3003" tone="violet" icon={<Globe2 className="h-4 w-4" />} />
-        <Stat label="API ports" value="5000-5004" tone="sky" icon={<CircuitBoard className="h-4 w-4" />} />
-        <Stat label="Infra" value="Redis/RMQ" tone="orange" icon={<Boxes className="h-4 w-4" />} />
-        <Stat label="Databases" value="2 PostgreSQL" tone="emerald" icon={<Database className="h-4 w-4" />} />
+        <Stat label="API ports" value="5000-5006" tone="sky" icon={<CircuitBoard className="h-4 w-4" />} />
+        <Stat label="Infra" value="Keycloak/RMQ/Redis" tone="orange" icon={<Boxes className="h-4 w-4" />} />
+        <Stat label="Databases" value={`${DATABASE_NODES.length} PostgreSQL`} tone="emerald" icon={<Database className="h-4 w-4" />} />
       </div>
 
       <Card className="mb-4">

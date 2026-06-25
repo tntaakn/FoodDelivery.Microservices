@@ -6,8 +6,6 @@ import { Badge, Button, Field, Input, Modal } from '@/components/ui';
 export function SettingsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const gatewayUrl = useStore((s) => s.gatewayUrl);
   const setGatewayUrl = useStore((s) => s.setGatewayUrl);
-  const jwtSecret = useStore((s) => s.jwtSecret);
-  const setJwtSecret = useStore((s) => s.setJwtSecret);
 
   return (
     <Modal open={open} onClose={onClose} title="Cài đặt" size="md" footer={<Button onClick={onClose}>Xong</Button>}>
@@ -23,12 +21,6 @@ export function SettingsModal({ open, onClose }: { open: boolean; onClose: () =>
           <div className="space-y-3">
             <Field label="API Gateway URL" hint="Mặc định dùng gateway Docker local.">
               <Input value={gatewayUrl} onChange={(e) => setGatewayUrl(e.target.value)} placeholder={DEFAULT_GATEWAY_URL} />
-            </Field>
-            <Field
-              label="JWT secret (HS256)"
-              hint="Phải trùng với JWT_SECRET của api-gateway để token được chấp nhận."
-            >
-              <Input type="password" value={jwtSecret} onChange={(e) => setJwtSecret(e.target.value)} />
             </Field>
           </div>
         </div>

@@ -1,10 +1,12 @@
 import { OrderStatus as PrismaOrderStatus } from '@prisma/client';
+import { randomUUID } from 'crypto';
 import {
   ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
 import { CommandHandler, type ICommandHandler } from '@nestjs/cqrs';
+import { OrderChatEventPublisher } from '../../../infrastructure/messaging/order-chat-event.publisher';
 import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
 import {
   type AdminOrderView,
@@ -17,7 +19,10 @@ import { AssignDeliveryCommand } from './assign-delivery.command';
 export class AssignDeliveryHandler
   implements ICommandHandler<AssignDeliveryCommand, AdminOrderView>
 {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly chatEvents: OrderChatEventPublisher,
+  ) {}
 
   async execute(command: AssignDeliveryCommand): Promise<AdminOrderView> {
     if (!canAssign(command.roles)) {
@@ -32,7 +37,7 @@ export class AssignDeliveryHandler
       throw new NotFoundException(`Không tìm thấy đơn hàng '${command.orderId}'.`);
     }
     if (existing.status !== PrismaOrderStatus.COOKING) {
-      throw new ConflictException('Đơn chưa sẵn sàng để nhận giao.');
+      throw new ConflictException('Đơn chưa ở trạng thái đang chuẩn bị.');
     }
     if (existing.assignedShipperId !== null) {
       throw new ConflictException('Đơn đã được tài xế khác nhận.');
@@ -45,7 +50,6 @@ export class AssignDeliveryHandler
         assignedShipperId: null,
       },
       data: {
-        status: PrismaOrderStatus.DELIVERING,
         assignedShipperId: command.shipperId,
         assignedShipperName: normaliseName(command.shipperName) ?? command.shipperId,
       },
@@ -58,7 +62,19 @@ export class AssignDeliveryHandler
       where: { id: command.orderId },
       select: orderBoardSelect,
     });
-    return toAdminOrderView(row);
+    const view = toAdminOrderView(row);
+    const occurredAt = new Date().toISOString();
+    await this.chatEvents.publishDeliveryAssigned({
+      eventId: randomUUID(),
+      orderId: view.id,
+      customerId: view.customerId,
+      restaurantId: view.restaurantId,
+      shipperId: view.assignedShipperId ?? command.shipperId,
+      shipperName: view.assignedShipperName ?? undefined,
+      occurredAt,
+    });
+
+    return view;
   }
 }
 

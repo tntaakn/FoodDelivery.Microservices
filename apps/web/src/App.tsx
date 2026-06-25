@@ -5,8 +5,10 @@ import { useStore } from '@/store/useStore';
 import { AppShell } from '@/components/layout/AppShell';
 import { Button, EmptyState } from '@/components/ui';
 import { Toaster } from '@/components/ui/Toaster';
+import { AuthCallbackPage } from '@/features/auth/AuthCallbackPage';
 import { LoginScreen } from '@/features/auth/LoginScreen';
 import { AdminDashboardPage } from '@/features/admin/AdminDashboardPage';
+import { ChatPage } from '@/features/chat';
 import { SystemPage } from '@/features/system/SystemPage';
 import {
   CartPage,
@@ -22,15 +24,22 @@ import {
 } from '@/features/restaurant';
 import { ActiveDeliveriesPage, AvailableDeliveriesPage } from '@/features/shipper';
 
+function hasKeycloakSession(auth: ReturnType<typeof useStore.getState>['auth']): boolean {
+  return typeof auth?.accessToken === 'string' && auth.accessToken.length > 0;
+}
+
+function hasAppSession(auth: ReturnType<typeof useStore.getState>['auth']): boolean {
+  return hasKeycloakSession(auth) && auth?.roles.includes(APP_META[APP_FLAVOR].role) === true;
+}
+
 function HomeRedirect() {
   const auth = useStore((s) => s.auth);
-  return <Navigate to={auth ? APP_META[APP_FLAVOR].home : '/login'} replace />;
+  return <Navigate to={hasAppSession(auth) ? APP_META[APP_FLAVOR].home : '/login'} replace />;
 }
 
 function RequireAuth({ children }: { children: ReactElement }): ReactElement {
   const auth = useStore((s) => s.auth);
-  if (!auth) return <Navigate to="/login" replace />;
-  if (!auth.roles.includes(APP_META[APP_FLAVOR].role)) return <Navigate to="/login" replace />;
+  if (!hasAppSession(auth)) return <Navigate to="/login" replace />;
   return children;
 }
 
@@ -50,11 +59,13 @@ function NotFound() {
 
 export default function App() {
   const auth = useStore((s) => s.auth);
-  const hasAppRole = auth?.roles.includes(APP_META[APP_FLAVOR].role) ?? false;
+  const hasAppRole = hasAppSession(auth);
 
   return (
     <>
       <Routes>
+        <Route path="/auth/callback" element={<AuthCallbackPage />} />
+
         <Route
           path="/login"
           element={auth && hasAppRole ? <Navigate to={APP_META[APP_FLAVOR].home} replace /> : <LoginScreen />}
@@ -77,6 +88,7 @@ export default function App() {
               <Route path="/customer/cart" element={<CartPage />} />
               <Route path="/customer/orders" element={<OrdersPage />} />
               <Route path="/customer/orders/:orderId" element={<OrderDetailPage />} />
+              <Route path="/customer/messages" element={<ChatPage />} />
             </>
           )}
 
@@ -86,6 +98,7 @@ export default function App() {
               <Route path="/restaurant" element={<RestaurantDashboardPage />} />
               <Route path="/restaurant/menu" element={<MenuManagerPage />} />
               <Route path="/restaurant/orders" element={<IncomingOrdersPage />} />
+              <Route path="/restaurant/messages" element={<ChatPage />} />
             </>
           )}
 
@@ -94,6 +107,7 @@ export default function App() {
             <>
               <Route path="/shipper" element={<AvailableDeliveriesPage />} />
               <Route path="/shipper/active" element={<ActiveDeliveriesPage />} />
+              <Route path="/shipper/messages" element={<ChatPage />} />
             </>
           )}
 

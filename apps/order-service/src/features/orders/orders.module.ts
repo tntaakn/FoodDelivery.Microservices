@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { CqrsModule } from '@nestjs/cqrs';
+import { MessagingModule } from '../../infrastructure/messaging/messaging.module';
 import { PaymentModule } from '../../infrastructure/payment/payment.module';
 import { PersistenceModule } from '../../infrastructure/persistence/persistence.module';
 import { AssignDeliveryController } from './assign-delivery/assign-delivery.controller';
@@ -22,16 +23,16 @@ import { UpdateStatusHandler } from './update-status/update-status.handler';
 /**
  * The Order bounded context, one folder per vertical slice:
  *  - process-checkout : RabbitMQ consumer (CartCheckoutEvent → create Order)
- *  - process-payment-completed : RabbitMQ consumer (PaymentCompletedEvent → COOKING)
+ *  - process-payment-completed : RabbitMQ consumer (PaymentCompletedEvent → COOKING/preparing)
  *  - get-orders       : HTTP query — the customer's order list
  *  - get-order        : HTTP query — one order with its lines
  *  - list-orders-by-restaurant : HTTP query — restaurant console order board
  *  - list-deliveries  : HTTP query — shipper board
- *  - assign-delivery  : HTTP command — shipper claims a COOKING order
- *  - update-status    : HTTP command — drive the order lifecycle state machine
+ *  - assign-delivery  : HTTP command — shipper claims a COOKING/preparing order
+ *  - update-status    : HTTP command — drive the lifecycle and two-sided pickup handoff
  */
 @Module({
-  imports: [CqrsModule, PersistenceModule, PaymentModule],
+  imports: [CqrsModule, PersistenceModule, PaymentModule, MessagingModule],
   controllers: [
     ProcessCheckoutController,
     ProcessPaymentCompletedController,

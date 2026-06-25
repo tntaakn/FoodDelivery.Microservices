@@ -16,6 +16,10 @@ export interface OrderDetailView {
   id: string;
   cartId: string;
   restaurantId: string;
+  assignedShipperId: string | null;
+  assignedShipperName: string | null;
+  restaurantHandoffConfirmedAt: Date | null;
+  shipperPickupConfirmedAt: Date | null;
   status: OrderStatus;
   paymentMethod: PaymentMethod;
   paymentUrl: string | null;
@@ -42,6 +46,10 @@ export class GetOrderHandler implements IQueryHandler<GetOrderQuery, OrderDetail
         id: true,
         cartId: true,
         restaurantId: true,
+        assignedShipperId: true,
+        assignedShipperName: true,
+        restaurantHandoffConfirmedAt: true,
+        shipperPickupConfirmedAt: true,
         status: true,
         paymentMethod: true,
         paymentUrl: true,

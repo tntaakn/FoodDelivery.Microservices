@@ -1,47 +1,47 @@
-import { ArrowRight, ShieldCheck, UtensilsCrossed } from 'lucide-react';
-import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { KeyRound, ShieldCheck, UserPlus, UtensilsCrossed } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { APP_FLAVOR, APP_META, ROLE_META } from '@/lib/constants';
-import { uuid } from '@/lib/ids';
-import type { AuthUser, Role } from '@/lib/types';
+import { continueKeycloakLogin, startKeycloakAuth } from '@/lib/keycloak';
+import type { Role } from '@/lib/types';
 import { useStore } from '@/store/useStore';
-import { Badge, Button, Field, Input } from '@/components/ui';
-import { ROLE_ICON } from '@/components/layout/role-icons';
+import { Badge, Button } from '@/components/ui';
 
-interface Persona {
-  sub: string;
-  name: string;
-  email: string;
-  roles: Role[];
-  blurb: string;
-}
-
-const PERSONAS: Persona[] = [
-  { sub: 'seed-admin-system', name: 'Quản trị hệ thống', email: 'admin@demo.vn', roles: ['admin'], blurb: 'Theo dõi vận hành, người dùng, nhà hàng và tài xế.' },
-  { sub: 'seed-customer-lan', name: 'Nguyễn Thị Lan', email: 'lan@demo.vn', roles: ['customer'], blurb: 'Khách đã có sẵn đơn mẫu để theo dõi.' },
-  { sub: 'seed-owner-pho', name: 'Quán Phở 1979', email: 'pho@demo.vn', roles: ['restaurant'], blurb: 'Quản lý thực đơn & xử lý đơn đến.' },
-  { sub: 'seed-shipper-hung', name: 'Tài xế Hùng', email: 'hung@demo.vn', roles: ['shipper'], blurb: 'Nhận và giao các đơn đang chờ.' },
-];
+const KEYCLOAK_ACCOUNTS: Record<Role, { username: string; password: string }> = {
+  admin: { username: 'admin', password: 'admin123' },
+  customer: { username: 'lan', password: 'customer123' },
+  restaurant: { username: 'pho1979', password: 'restaurant123' },
+  shipper: { username: 'shipperhung', password: 'shipper123' },
+};
 
 export function LoginScreen() {
-  const login = useStore((s) => s.login);
+  const location = useLocation();
   const navigate = useNavigate();
+  const toast = useStore((s) => s.toast);
   const app = APP_META[APP_FLAVOR];
   const appRole = app.role;
-  const appPersonas = PERSONAS.filter((p) => p.roles.length === 1 && p.roles[0] === appRole);
+  const keycloakAccount = KEYCLOAK_ACCOUNTS[appRole];
+  const [pending, setPending] = useState<'login' | 'register' | null>(null);
+  const continuedRef = useRef(false);
 
-  const [name, setName] = useState('');
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (params.get('kc_continue') !== '1' || continuedRef.current) return;
+    continuedRef.current = true;
+    setPending('login');
+    continueKeycloakLogin().catch(() => {
+      setPending(null);
+      navigate('/login', { replace: true });
+      toast('error', 'Không thể tiếp tục đăng nhập Keycloak. Hãy bấm đăng nhập lại.');
+    });
+  }, [location.search, navigate, toast]);
 
-  const enter = (user: AuthUser) => {
-    const scopedUser = { ...user, roles: [appRole] };
-    login(scopedUser);
-    navigate(app.home);
-  };
-
-  const submitCustom = () => {
-    const trimmed = name.trim();
-    if (!trimmed) return;
-    enter({ sub: uuid(), name: trimmed, email: undefined, roles: [appRole] });
+  const beginKeycloak = (mode: 'login' | 'register') => {
+    setPending(mode);
+    startKeycloakAuth(mode, appRole, app.home).catch(() => {
+      setPending(null);
+      toast('error', 'Không mở được Keycloak. Hãy kiểm tra docker compose đã chạy.');
+    });
   };
 
   return (
@@ -80,83 +80,31 @@ export function LoginScreen() {
           <h2 className="text-lg font-semibold text-slate-900">Đăng nhập {ROLE_META[appRole].short}</h2>
           <p className="mt-0.5 text-sm text-slate-500">Mỗi frontend chỉ mở đúng một vai trò.</p>
 
-          <div className="mt-4 space-y-2">
-            {appPersonas.map((p) => (
-              <button
-                key={p.sub}
-                onClick={() => enter({ sub: p.sub, name: p.name, email: p.email, roles: p.roles })}
-                className="group flex w-full items-center gap-3 rounded-xl border border-slate-200 p-3 text-left transition-colors hover:border-brand-300 hover:bg-brand-50/40"
+          <div className="mt-4 space-y-3">
+            <Button block onClick={() => beginKeycloak('login')} loading={pending === 'login'}>
+              <KeyRound className="h-4 w-4" />
+              Đăng nhập bằng Keycloak
+            </Button>
+            {appRole === 'customer' && (
+              <Button
+                block
+                variant="outline"
+                onClick={() => beginKeycloak('register')}
+                loading={pending === 'register'}
               >
-                <div className="flex -space-x-1.5">
-                  {p.roles.map((r) => {
-                    const RoleI = ROLE_ICON[r];
-                    return (
-                      <span
-                        key={r}
-                        className="flex h-8 w-8 items-center justify-center rounded-full border-2 border-white text-white"
-                        style={{ background: roleColor(r) }}
-                      >
-                        <RoleI className="h-4 w-4" />
-                      </span>
-                    );
-                  })}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-semibold text-slate-800">{p.name}</div>
-                  <div className="truncate text-xs text-slate-500">{p.blurb}</div>
-                </div>
-                <ArrowRight className="h-4 w-4 text-slate-300 group-hover:text-brand-500" />
-              </button>
-            ))}
-          </div>
-
-          <div className="my-5 flex items-center gap-3">
-            <div className="h-px flex-1 bg-slate-100" />
-            <span className="text-xs text-slate-400">hoặc tùy chỉnh</span>
-            <div className="h-px flex-1 bg-slate-100" />
-          </div>
-
-          <div className="space-y-3">
-            <Field label="Tên hiển thị" required>
-              <Input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="VD: Trần An"
-                onKeyDown={(e) => e.key === 'Enter' && submitCustom()}
-              />
-            </Field>
-            <div>
-              <p className="mb-1 text-xs font-medium text-slate-600">Vai trò</p>
-              <div className="flex gap-2">
-                <div className="flex flex-1 flex-col items-center gap-1 rounded-xl border-2 border-brand-400 bg-brand-50 py-2 text-xs font-medium text-brand-700">
-                  {(() => {
-                    const RoleI = ROLE_ICON[appRole];
-                    return <RoleI className="h-4 w-4" />;
-                  })()}
-                  {ROLE_META[appRole].label}
-                </div>
+                <UserPlus className="h-4 w-4" />
+                Đăng ký khách hàng
+              </Button>
+            )}
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+              <div className="font-medium text-slate-700">Tài khoản mẫu Keycloak</div>
+              <div className="mt-1 font-mono">
+                {keycloakAccount.username} / {keycloakAccount.password}
               </div>
             </div>
-            <Button block onClick={submitCustom} disabled={!name.trim()}>
-              Vào hệ thống
-              <ArrowRight className="h-4 w-4" />
-            </Button>
           </div>
         </div>
       </div>
     </div>
   );
-}
-
-function roleColor(r: Role): string {
-  switch (r) {
-    case 'admin':
-      return '#7c3aed';
-    case 'customer':
-      return '#f97316';
-    case 'restaurant':
-      return '#10b981';
-    case 'shipper':
-      return '#0ea5e9';
-  }
 }

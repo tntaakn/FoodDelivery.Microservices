@@ -1,0 +1,265 @@
+import {
+  KEYCLOAK_CLIENT_ID,
+  KEYCLOAK_REALM,
+  KEYCLOAK_URL,
+  ROLES,
+} from './constants';
+import type { AuthUser, Role } from './types';
+
+const OIDC_SESSION_KEY = 'foodflow.oidc.pkce.v1';
+const OIDC_CONTINUE_PARAM = 'kc_continue';
+const TOKEN_EXCHANGE_TIMEOUT_MS = 15000;
+const ROLE_SET = new Set<string>(ROLES);
+
+type AuthMode = 'login' | 'register';
+
+interface OidcSession {
+  state: string;
+  codeVerifier: string;
+  appRole: Role;
+  returnPath: string;
+}
+
+interface TokenResponse {
+  access_token: string;
+  id_token?: string;
+}
+
+interface AuthResult {
+  user: AuthUser;
+  expectedRole: Role;
+  returnPath: string;
+}
+
+export async function startKeycloakAuth(
+  mode: AuthMode,
+  appRole: Role,
+  returnPath: string,
+): Promise<void> {
+  const codeVerifier = randomBase64Url(32);
+  const state = randomBase64Url(24);
+  const session: OidcSession = { state, codeVerifier, appRole, returnPath };
+  sessionStorage.setItem(OIDC_SESSION_KEY, JSON.stringify(session));
+
+  if (mode === 'login') {
+    window.location.assign(logoutUrl(loginContinueUrl()));
+    return;
+  }
+
+  window.location.assign(await authorizationUrl(mode, session));
+}
+
+export async function continueKeycloakLogin(): Promise<void> {
+  const session = readSession();
+  if (!session) {
+    throw new Error('Keycloak login session is missing or expired.');
+  }
+  window.location.assign(await authorizationUrl('login', session));
+}
+
+function loginContinueUrl(): string {
+  return `${window.location.origin}/login?${OIDC_CONTINUE_PARAM}=1`;
+}
+
+function logoutUrl(postLogoutRedirectUri: string): string {
+  const params = new URLSearchParams({
+    client_id: KEYCLOAK_CLIENT_ID,
+    post_logout_redirect_uri: postLogoutRedirectUri,
+  });
+  return `${issuerUrl()}/protocol/openid-connect/logout?${params}`;
+}
+
+async function authorizationUrl(mode: AuthMode, session: OidcSession): Promise<string> {
+  const params = new URLSearchParams({
+    client_id: KEYCLOAK_CLIENT_ID,
+    response_type: 'code',
+    scope: 'openid profile email',
+    redirect_uri: callbackUrl(),
+    state: session.state,
+    code_challenge: await sha256Base64Url(session.codeVerifier),
+    code_challenge_method: 'S256',
+  });
+  const endpoint = mode === 'register' ? 'registrations' : 'auth';
+  if (mode === 'login') {
+    params.set('prompt', 'login');
+  }
+  return `${issuerUrl()}/protocol/openid-connect/${endpoint}?${params}`;
+}
+
+export async function completeKeycloakAuth(search: string): Promise<AuthResult> {
+  const params = new URLSearchParams(search);
+  const error = params.get('error');
+  if (error) throw new Error(params.get('error_description') ?? error);
+
+  const code = params.get('code');
+  const state = params.get('state');
+  if (!code || !state) throw new Error('Keycloak callback is missing code or state.');
+
+  const session = readSession();
+  sessionStorage.removeItem(OIDC_SESSION_KEY);
+  if (!session || state !== session.state) {
+    throw new Error('Keycloak state is invalid or expired.');
+  }
+
+  const token = await exchangeCode(code, session.codeVerifier);
+  const claims = decodeJwt(token.access_token) ?? decodeJwt(token.id_token);
+  const sub = claims
+    ? firstString(claims.sub, claims.preferred_username, claims.email, claims.sid)
+    : null;
+  if (!claims || !sub) {
+    throw new Error('Keycloak token is missing user identity.');
+  }
+
+  const username = firstString(claims.preferred_username, claims.email, sub);
+  const user: AuthUser = {
+    sub,
+    name: firstString(claims.name, username) ?? 'Keycloak user',
+    email: typeof claims.email === 'string' ? claims.email : undefined,
+    roles: extractRoles(claims),
+    accessToken: token.access_token,
+  };
+
+  return { user, expectedRole: session.appRole, returnPath: session.returnPath };
+}
+
+function issuerUrl(): string {
+  return `${KEYCLOAK_URL.replace(/\/+$/, '')}/realms/${KEYCLOAK_REALM}`;
+}
+
+function callbackUrl(): string {
+  return `${window.location.origin}/auth/callback`;
+}
+
+async function exchangeCode(code: string, codeVerifier: string): Promise<TokenResponse> {
+  const body = new URLSearchParams({
+    grant_type: 'authorization_code',
+    client_id: KEYCLOAK_CLIENT_ID,
+    redirect_uri: callbackUrl(),
+    code,
+    code_verifier: codeVerifier,
+  });
+
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), TOKEN_EXCHANGE_TIMEOUT_MS);
+  let response: Response;
+  try {
+    response = await fetch(`${issuerUrl()}/protocol/openid-connect/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body,
+      signal: controller.signal,
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw new Error('Keycloak token endpoint không phản hồi. Hãy kiểm tra Keycloak đang chạy và client webOrigins/redirectUris đúng.');
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(parseTokenError(text) ?? `Keycloak token endpoint returned ${response.status}.`);
+  }
+  return (await response.json()) as TokenResponse;
+}
+
+function parseTokenError(text: string): string | null {
+  if (!text) return null;
+  try {
+    const body = JSON.parse(text) as { error?: unknown; error_description?: unknown };
+    return firstString(body.error_description, body.error);
+  } catch {
+    return text;
+  }
+}
+
+function readSession(): OidcSession | null {
+  const raw = sessionStorage.getItem(OIDC_SESSION_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as OidcSession;
+    if (
+      typeof parsed.state !== 'string' ||
+      typeof parsed.codeVerifier !== 'string' ||
+      typeof parsed.returnPath !== 'string' ||
+      !ROLE_SET.has(parsed.appRole)
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function extractRoles(claims: Record<string, unknown>): Role[] {
+  const roles = new Set<Role>();
+  addRoles(roles, claims.roles);
+
+  const realmAccess = claims.realm_access;
+  if (isRecord(realmAccess)) addRoles(roles, realmAccess.roles);
+
+  const resourceAccess = claims.resource_access;
+  if (isRecord(resourceAccess)) {
+    const clientAccess = resourceAccess[KEYCLOAK_CLIENT_ID];
+    if (isRecord(clientAccess)) addRoles(roles, clientAccess.roles);
+  }
+
+  return [...roles];
+}
+
+function addRoles(target: Set<Role>, value: unknown): void {
+  if (!Array.isArray(value)) return;
+  for (const role of value) {
+    if (typeof role === 'string' && ROLE_SET.has(role)) {
+      target.add(role as Role);
+    }
+  }
+}
+
+function decodeJwt(token: string | undefined): Record<string, unknown> | null {
+  const payload = token?.split('.')[1];
+  if (!payload) return null;
+  try {
+    const binary = window.atob(base64UrlToBase64(payload));
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function randomBase64Url(byteCount: number): string {
+  const bytes = new Uint8Array(byteCount);
+  crypto.getRandomValues(bytes);
+  return base64Url(bytes);
+}
+
+async function sha256Base64Url(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return base64Url(new Uint8Array(digest));
+}
+
+function base64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return window.btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function base64UrlToBase64(value: string): string {
+  const padded = value.padEnd(value.length + ((4 - (value.length % 4)) % 4), '=');
+  return padded.replace(/-/g, '+').replace(/_/g, '/');
+}
+
+function firstString(...values: unknown[]): string | null {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim().length > 0) return value;
+  }
+  return null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}

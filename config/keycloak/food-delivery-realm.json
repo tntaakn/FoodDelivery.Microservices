@@ -1,0 +1,129 @@
+{
+  "realm": "food-delivery",
+  "enabled": true,
+  "displayName": "Food Delivery",
+  "registrationAllowed": true,
+  "loginWithEmailAllowed": false,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": false,
+  "editUsernameAllowed": false,
+  "defaultRoles": ["customer"],
+  "roles": {
+    "realm": [
+      {
+        "name": "admin",
+        "description": "System administrator"
+      },
+      {
+        "name": "customer",
+        "description": "Customer ordering food"
+      },
+      {
+        "name": "restaurant",
+        "description": "Restaurant operator"
+      },
+      {
+        "name": "shipper",
+        "description": "Delivery shipper"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "food-delivery-web",
+      "name": "Food Delivery Web Apps",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://localhost:3000/auth/callback",
+        "http://localhost:3001/auth/callback",
+        "http://localhost:3002/auth/callback",
+        "http://localhost:3003/auth/callback"
+      ],
+      "webOrigins": [
+        "http://localhost:3000",
+        "http://localhost:3001",
+        "http://localhost:3002",
+        "http://localhost:3003"
+      ],
+      "attributes": {
+        "client.use.lightweight.access.token": "false",
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:3000/login*##http://localhost:3001/login*##http://localhost:3002/login*##http://localhost:3003/login*"
+      },
+      "defaultClientScopes": ["web-origins", "acr", "profile", "roles", "email"],
+      "optionalClientScopes": ["address", "phone", "offline_access", "microprofile-jwt"]
+    }
+  ],
+  "users": [
+    {
+      "username": "admin",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "System",
+      "lastName": "Admin",
+      "email": "admin@demo.vn",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "admin123",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["admin"]
+    },
+    {
+      "username": "lan",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Lan",
+      "lastName": "Nguyen",
+      "email": "lan@demo.vn",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "customer123",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["customer"]
+    },
+    {
+      "username": "pho1979",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Pho",
+      "lastName": "1979",
+      "email": "pho@demo.vn",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "restaurant123",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["restaurant"]
+    },
+    {
+      "username": "shipperhung",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Hung",
+      "lastName": "Shipper",
+      "email": "hung@demo.vn",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "shipper123",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["shipper"]
+    }
+  ]
+}

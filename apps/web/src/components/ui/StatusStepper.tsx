@@ -3,7 +3,7 @@ import { STATUS_FLOW, STATUS_META } from '@/lib/constants';
 import { OrderStatus } from '@/lib/types';
 import { cn } from '@/lib/cn';
 
-/** Horizontal progress through PENDING → COOKING → DELIVERING → COMPLETED. */
+/** Horizontal progress through PENDING → COOKING/preparing → DELIVERING → COMPLETED. */
 export function StatusStepper({ status }: { status: OrderStatus }) {
   if (status === OrderStatus.CANCELLED) {
     return (

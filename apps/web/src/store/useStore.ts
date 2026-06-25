@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { DEFAULT_GATEWAY_URL, DEFAULT_JWT_SECRET, LS_KEYS } from '@/lib/constants';
+import { DEFAULT_GATEWAY_URL, LS_KEYS } from '@/lib/constants';
 import { nextSeq } from '@/lib/ids';
 import type { AuthUser, CartView } from '@/lib/types';
 import { ApiClient } from '@/services/apiClient';
@@ -19,7 +19,6 @@ const ACTIVITY_CAP = 250;
 interface StoreState {
   /* settings */
   gatewayUrl: string;
-  jwtSecret: string;
 
   /* identity */
   auth: AuthUser | null;
@@ -41,7 +40,6 @@ interface StoreState {
 
   /* actions */
   setGatewayUrl: (url: string) => void;
-  setJwtSecret: (secret: string) => void;
   login: (user: AuthUser) => void;
   logout: () => void;
   setSelectedRestaurant: (id: string | null) => void;
@@ -59,7 +57,6 @@ export const useStore = create<StoreState>()(
       // always sees the current auth/settings, and writes through actions.
       const rt: ApiRuntime = {
         getGatewayUrl: () => get().gatewayUrl,
-        getJwtSecret: () => get().jwtSecret,
         getAuth: () => get().auth,
         log: (input: ActivityInput) =>
           set((s) => ({ activity: [makeEntry(input), ...s.activity].slice(0, ACTIVITY_CAP) })),
@@ -71,7 +68,6 @@ export const useStore = create<StoreState>()(
 
       return {
         gatewayUrl: import.meta.env.VITE_GATEWAY_URL ?? DEFAULT_GATEWAY_URL,
-        jwtSecret: DEFAULT_JWT_SECRET,
         auth: null,
         selectedRestaurantId: null,
         activity: [],
@@ -82,7 +78,6 @@ export const useStore = create<StoreState>()(
         client,
 
         setGatewayUrl: (gatewayUrl) => set({ gatewayUrl }),
-        setJwtSecret: (jwtSecret) => set({ jwtSecret }),
 
         login: (auth) => set({ auth }),
         logout: () => set({ auth: null, cart: null }),
@@ -114,20 +109,21 @@ export const useStore = create<StoreState>()(
     {
       name: LS_KEYS.settings,
       merge: (persisted, current) => {
-        const persistedState = (persisted ?? {}) as Partial<StoreState> & { mode?: unknown };
-        const { mode: _oldMode, ...rest } = persistedState;
+        const persistedState = (persisted ?? {}) as Partial<StoreState> & {
+          jwtSecret?: unknown;
+          mode?: unknown;
+        };
+        const { auth, ...rest } = persistedState;
+        delete rest.jwtSecret;
+        delete rest.mode;
         return {
           ...current,
           ...rest,
-          jwtSecret:
-            !rest.jwtSecret || rest.jwtSecret === 'replace-with-a-long-random-secret'
-              ? DEFAULT_JWT_SECRET
-              : rest.jwtSecret,
+          auth: hasPersistableKeycloakSession(auth) ? auth : null,
         };
       },
       partialize: (s) => ({
         gatewayUrl: s.gatewayUrl,
-        jwtSecret: s.jwtSecret,
         auth: s.auth,
         selectedRestaurantId: s.selectedRestaurantId,
       }),
@@ -140,3 +136,14 @@ export const useStore = create<StoreState>()(
 export const useClient = () => useStore((s) => s.client);
 export const useAuth = () => useStore((s) => s.auth);
 export const useToastApi = () => useStore((s) => s.toast);
+
+function hasPersistableKeycloakSession(auth: unknown): auth is AuthUser {
+  if (typeof auth !== 'object' || auth === null || !('accessToken' in auth)) {
+    return false;
+  }
+  const accessToken = (auth as { accessToken?: unknown }).accessToken;
+  return (
+    typeof accessToken === 'string' &&
+    accessToken.length > 0
+  );
+}

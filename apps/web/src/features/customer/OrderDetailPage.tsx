@@ -1,6 +1,6 @@
-import { ArrowLeft, Banknote, CreditCard, MapPin, Package, Star, XCircle } from 'lucide-react';
+import { ArrowLeft, Banknote, CreditCard, MapPin, MessageCircle, Package, Star, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   Badge,
   Button,
@@ -18,7 +18,7 @@ import { formatDateTime, shortId } from '@/lib/format';
 import { formatVnd } from '@/lib/money';
 import { isApiError } from '@/services/context';
 import { useStore } from '@/store/useStore';
-import { OrderStatus, PaymentMethod } from '@/lib/types';
+import { ChatConversationKind, OrderStatus, PaymentMethod } from '@/lib/types';
 import type { OrderDetailView } from '@/lib/types';
 
 const POLL_MS = 5000;
@@ -29,6 +29,7 @@ function isTerminal(status: OrderStatus): boolean {
 
 export function OrderDetailPage() {
   const { orderId } = useParams<{ orderId: string }>();
+  const navigate = useNavigate();
   const client = useStore((s) => s.client);
   const toast = useStore((s) => s.toast);
 
@@ -37,6 +38,7 @@ export function OrderDetailPage() {
   const [notFound, setNotFound] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [openingChat, setOpeningChat] = useState(false);
 
   const aliveRef = useRef(true);
 
@@ -101,6 +103,27 @@ export function OrderDetailPage() {
     }
   };
 
+  const openShipperChat = async () => {
+    if (!order?.assignedShipperId) return;
+    setOpeningChat(true);
+    try {
+      const conversations = await client.listConversations({ orderId: order.id });
+      const conversation = conversations.find(
+        (item) => item.kind === ChatConversationKind.SHIPPER_CUSTOMER,
+      );
+      if (!conversation) {
+        toast('info', 'Hội thoại đang được mở tự động, vui lòng thử lại sau vài giây.');
+        return;
+      }
+      navigate(`/customer/messages?conversationId=${conversation.id}`);
+    } catch (e) {
+      if (isApiError(e)) toast('error', e.message);
+      else toast('error', 'Có lỗi xảy ra');
+    } finally {
+      if (aliveRef.current) setOpeningChat(false);
+    }
+  };
+
   const backLink = (
     <Link
       to="/customer/orders"
@@ -145,6 +168,7 @@ export function OrderDetailPage() {
     order.paymentMethod === PaymentMethod.VNPAY &&
     order.status === OrderStatus.PENDING &&
     order.paymentUrl;
+  const canChatWithShipper = order.assignedShipperId != null;
 
   return (
     <div>
@@ -155,8 +179,19 @@ export function OrderDetailPage() {
         title={`Đơn #${shortId(order.id)}`}
         subtitle={STATUS_META[order.status].description}
         actions={
-          canCancel || canPayWithVnpay ? (
+          canCancel || canPayWithVnpay || canChatWithShipper ? (
             <>
+              {canChatWithShipper && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  loading={openingChat}
+                  onClick={() => void openShipperChat()}
+                >
+                  <MessageCircle className="h-4 w-4" />
+                  Nhắn tài xế
+                </Button>
+              )}
               {canPayWithVnpay && (
                 <Button
                   size="sm"

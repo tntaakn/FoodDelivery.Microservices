@@ -2,11 +2,11 @@
 
 FoodDelivery.Microservices is a food delivery demo platform built with
 TypeScript microservices. It uses NestJS, DDD, CQRS, Vertical Slice Architecture,
-PostgreSQL, Redis, RabbitMQ, Prisma, and a React web UI that can run against real
-backend services or a simulated demo backend.
+PostgreSQL, Redis, RabbitMQ, Prisma, Keycloak, and a React web UI split into
+role-specific app flavors.
 
 The backend is dockerized. The frontend apps currently run on the host with
-Vite.
+Vite and call the local API Gateway for implemented endpoints.
 
 ## Main Features
 
@@ -16,9 +16,21 @@ Vite.
   restaurant service.
 - Checkout flow through RabbitMQ using `CartCheckoutEvent`.
 - Order service that consumes checkout events, creates orders idempotently, and
-  exposes owner-scoped order APIs.
+  exposes owner-scoped and role-gated board APIs with shipper assignment and a
+  two-sided restaurant/shipper pickup handoff.
+- Payment service for VNPay sandbox URL generation, return handling, and IPN
+  event publishing.
+- Chat service for order-scoped shipper/customer and shipper/restaurant
+  conversations opened and closed by order lifecycle events.
+- User profile service for Keycloak-backed app profiles, compact order history
+  snapshots, and customer order statistics.
+- Keycloak local OIDC login/register for customer, restaurant, shipper, and
+  admin app flavors.
 - React frontend split by role/app: system tracking on 3000, customer on 3001,
   restaurant on 3002, and shipper on 3003.
+- System tracking dashboard covers the current local topology: frontend apps,
+  API Gateway, Keycloak, backend services on 5001-5006, Redis, RabbitMQ, and the
+  four PostgreSQL databases.
 - Frontend apps always call the local API Gateway for implemented endpoints.
 
 ## Tech Stack
@@ -33,8 +45,72 @@ Vite.
 | Database | PostgreSQL + Prisma |
 | Cache | Redis |
 | Messaging | RabbitMQ |
+| Identity | Keycloak local OIDC |
 | Frontend | Vite + React 19 + TypeScript + Tailwind v4 + Zustand |
 | Local infra | Docker Compose |
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Browser["Host-run Vite apps"]
+    System["system-tracking\n:3000"]
+    Customer["customer-app\n:3001"]
+    RestaurantApp["restaurant-app\n:3002"]
+    Shipper["shipper-app\n:3003"]
+  end
+
+  Gateway["api-gateway\nNestJS :5000\nCORS + JWT + proxy"]
+  Keycloak["keycloak\nOIDC :8080"]
+  VNPay["VNPay sandbox"]
+
+  Browser -->|HTTP API| Gateway
+  Browser -->|OIDC login/register| Keycloak
+  Gateway -->|JWKS validation| Keycloak
+  VNPay -->|return / IPN| Gateway
+
+  subgraph Services["Dockerized backend services"]
+    RestaurantSvc["restaurant-service\n:5001"]
+    CartSvc["cart-service\n:5002"]
+    OrderSvc["order-service\n:5003"]
+    PaymentSvc["payment-service\n:5004"]
+    ChatSvc["chat-service\n:5005"]
+    UserProfileSvc["user-profile-service\n:5006"]
+  end
+
+  Gateway --> RestaurantSvc
+  Gateway --> CartSvc
+  Gateway --> OrderSvc
+  Gateway --> PaymentSvc
+  Gateway --> ChatSvc
+  Gateway --> UserProfileSvc
+
+  subgraph Data["Stateful infrastructure"]
+    RestaurantDb[("restaurant-db\nPostgreSQL :5431")]
+    OrderDb[("order-db\nPostgreSQL :5532")]
+    ChatDb[("chat-db\nPostgreSQL :5632")]
+    UserProfileDb[("user-profile-db\nPostgreSQL :5732")]
+    Redis[("cart-redis\nRedis :6380")]
+    Rabbit[("message-broker\nRabbitMQ :5673\nUI :15673")]
+  end
+
+  RestaurantSvc --> RestaurantDb
+  CartSvc --> Redis
+  CartSvc -->|item lookup| RestaurantSvc
+  OrderSvc --> OrderDb
+  ChatSvc --> ChatDb
+  UserProfileSvc --> UserProfileDb
+  OrderSvc -->|create payment URL| PaymentSvc
+
+  CartSvc -->|CartCheckoutEvent| Rabbit
+  Rabbit -->|cart_checkout_queue| OrderSvc
+  PaymentSvc -->|PaymentCompletedEvent| Rabbit
+  Rabbit -->|payment_completed_queue| OrderSvc
+  OrderSvc -->|DeliveryAssignedEvent / OrderClosedEvent| Rabbit
+  Rabbit -->|chat_lifecycle_queue| ChatSvc
+  OrderSvc -->|OrderCreatedEvent / OrderStatusChangedEvent| Rabbit
+  Rabbit -->|user_profile_queue| UserProfileSvc
+```
 
 ## Services
 
@@ -48,9 +124,21 @@ Vite.
 | restaurant-service | `http://localhost:5001` | Restaurant/menu APIs |
 | cart-service | `http://localhost:5002` | Cart APIs |
 | order-service | `http://localhost:5003` | Order APIs and RabbitMQ consumer |
+| payment-service | `http://localhost:5004` | VNPay URL/IPN integration |
+| chat-service | `http://localhost:5005` | Order-scoped chat APIs and lifecycle consumer |
+| user-profile-service | `http://localhost:5006` | App profiles and order history snapshots |
+| keycloak | `http://localhost:8080` | Local OIDC identity provider |
 | RabbitMQ UI | `http://localhost:15673` | Broker management UI |
 
 RabbitMQ dev login: `guest` / `guest`.
+Keycloak admin login: `admin` / `admin`.
+
+Keycloak sample users:
+
+- `admin` / `admin123` -> `admin`
+- `lan` / `customer123` -> `customer`
+- `pho1979` / `restaurant123` -> `restaurant`
+- `shipperhung` / `shipper123` -> `shipper`
 
 ## Quick Start
 
@@ -68,6 +156,10 @@ curl http://localhost:5000/health
 curl http://localhost:5001/health
 curl http://localhost:5002/health
 curl http://localhost:5003/health
+curl http://localhost:5004/health
+curl http://localhost:5005/health
+curl http://localhost:5006/health
+curl http://localhost:8080/realms/food-delivery/.well-known/openid-configuration
 ```
 
 Run frontend apps:
@@ -84,11 +176,38 @@ Open `http://localhost:3000`, `:3001`, `:3002`, or `:3003` depending on the app.
 In any frontend app, open Settings and use:
 
 - Gateway URL: `http://localhost:5000`
-- JWT secret: `dev-only-secret-change-me-2026` unless you changed the gateway
-  secret
 
-The frontend signs demo JWTs in the browser because the project does not have a
-real auth service yet.
+Login/register uses Keycloak Authorization Code + PKCE. Registration is exposed
+from the customer app; restaurant, shipper, and admin use the seeded accounts
+above. After login/register, the frontend best-effort syncs the current
+Keycloak identity to `user-profile-service` through the gateway.
+Login buttons clear any previous local Keycloak SSO session before showing the
+credential screen, so role-specific apps can switch accounts cleanly.
+
+The Keycloak callback has explicit error handling and a token-exchange timeout,
+so redirect/origin/role issues should render an error screen instead of hanging
+on the login completion spinner. Detailed troubleshooting lives in
+`CONTEXT.md`.
+
+## Seed Data
+
+`restaurant-service` runs an idempotent Prisma seed on startup. It creates four
+active restaurants with available menu items for checkout: `Pho 1979`,
+`Bun Cha Ha Noi`, `Com Tam Sai Gon`, and `Pizza Forno`.
+
+## Order Lifecycle
+
+Checkout creates an order through RabbitMQ. COD orders and paid VNPay orders
+enter `COOKING`, which the UI labels as "Đang chuẩn bị".
+
+Shippers can claim unassigned preparing orders. Claiming an order reserves it for
+that shipper and opens the order chats, but does not move the order to
+`DELIVERING`.
+
+Pickup requires both sides to confirm: the restaurant clicks "Đã giao cho tài
+xế" and the assigned shipper clicks "Đã nhận hàng". The order moves to
+`DELIVERING` only after both confirmations exist. From there, the shipper can
+mark the order completed or cancel it when the recipient cannot be contacted.
 
 ## Useful Commands
 
@@ -101,7 +220,8 @@ docker compose down
 docker compose down -v
 ```
 
-`docker compose down -v` removes local database, Redis, and RabbitMQ volumes.
+`docker compose down -v` removes local database, Redis, RabbitMQ, and Keycloak
+volumes.
 
 ## Project Layout
 
@@ -111,7 +231,12 @@ apps/
   restaurant-service/   Restaurant/Menu/MenuItem bounded context
   cart-service/         Redis cart and checkout event publisher
   order-service/        Order bounded context and checkout event consumer
+  payment-service/      VNPay integration and payment event publisher
+  chat-service/         Order-scoped chat bounded context
+  user-profile-service/ Keycloak-backed profile and order history read model
   web/                  Vite React frontend apps
+config/
+  keycloak/             Local realm import for Keycloak
 packages/
   shared-events/        Event contracts
   shared-types/         Shared runtime-safe types/constants
@@ -122,11 +247,16 @@ PLAN.md                 Roadmap, progress, and known gaps
 
 ## Current Limitations
 
-- No real auth-service or password validation yet.
-- Backend role-based authorization for order status updates is not complete.
-- Shipper workflow, reviews, restaurant-wide order board, and realtime are still
-  simulated in the frontend apps.
+- User profiles are persisted and synced from Keycloak/login plus order events,
+  but refresh-token handling and persisted restaurant/shipper ownership are not
+  implemented yet.
+- Backend authorization is still coarse for cross-role board and status routes.
+- Reviews remain simulated in the frontend apps.
+- Chat is persisted and lifecycle-managed, but realtime transport is still HTTP
+  polling; WebSocket/SSE is planned.
+- System tracking is still an in-browser session visualizer, not a backend-wide
+  telemetry collector.
 - The frontend apps are not in Docker Compose yet.
-- There is no committed seed script or automated test suite yet.
+- There is no automated test suite yet.
 
 For detailed decisions, runbook notes, and troubleshooting, read `CONTEXT.md`.

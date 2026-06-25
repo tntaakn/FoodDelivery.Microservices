@@ -7,7 +7,6 @@ import type { ActivityInput, ServiceStatus } from './eventLog';
  */
 export interface ApiRuntime {
   getGatewayUrl(): string;
-  getJwtSecret(): string;
   getAuth(): AuthUser | null;
   log(input: ActivityInput): void;
   pulse(nodeId: string): void;

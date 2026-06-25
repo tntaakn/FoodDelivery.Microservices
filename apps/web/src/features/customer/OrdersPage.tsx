@@ -24,7 +24,7 @@ type Filter = 'ALL' | OrderStatusT;
 const FILTERS: { key: Filter; label: string }[] = [
   { key: 'ALL', label: 'Tất cả' },
   { key: OrderStatus.PENDING, label: 'Chờ xác nhận' },
-  { key: OrderStatus.COOKING, label: 'Đang nấu' },
+  { key: OrderStatus.COOKING, label: 'Đang chuẩn bị' },
   { key: OrderStatus.DELIVERING, label: 'Đang giao' },
   { key: OrderStatus.COMPLETED, label: 'Hoàn tất' },
   { key: OrderStatus.CANCELLED, label: 'Đã hủy' },

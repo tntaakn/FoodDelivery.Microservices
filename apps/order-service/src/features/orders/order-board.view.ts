@@ -8,6 +8,8 @@ export const orderBoardSelect = {
   restaurantId: true,
   assignedShipperId: true,
   assignedShipperName: true,
+  restaurantHandoffConfirmedAt: true,
+  shipperPickupConfirmedAt: true,
   status: true,
   paymentMethod: true,
   paymentUrl: true,
@@ -37,6 +39,8 @@ export interface AdminOrderView {
   restaurantName: string;
   assignedShipperId: string | null;
   assignedShipperName: string | null;
+  restaurantHandoffConfirmedAt: Date | null;
+  shipperPickupConfirmedAt: Date | null;
   status: OrderStatus;
   paymentMethod: PaymentMethod;
   paymentUrl: string | null;
@@ -62,6 +66,8 @@ export function toAdminOrderView(row: OrderBoardRow): AdminOrderView {
     restaurantName: labelFromId('Nha hang', row.restaurantId),
     assignedShipperId: row.assignedShipperId,
     assignedShipperName: row.assignedShipperName,
+    restaurantHandoffConfirmedAt: row.restaurantHandoffConfirmedAt,
+    shipperPickupConfirmedAt: row.shipperPickupConfirmedAt,
     status: OrderStatus[row.status],
     paymentMethod: PaymentMethod[row.paymentMethod],
     paymentUrl: row.paymentUrl,

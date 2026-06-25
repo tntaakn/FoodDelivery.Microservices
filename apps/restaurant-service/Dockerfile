@@ -34,6 +34,6 @@ ENV NODE_ENV=production
 EXPOSE 5001
 HEALTHCHECK --interval=15s --timeout=3s --start-period=40s --retries=5 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||5001)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
-# `migrate deploy` is idempotent (applies only pending migrations) and needs the
-# DB reachable — compose gates this behind `restaurant-db: service_healthy`.
-CMD ["sh", "-c", "pnpm exec prisma migrate deploy && node dist/main.js"]
+# `migrate deploy` and the seed are idempotent and need the DB reachable —
+# compose gates this behind `restaurant-db: service_healthy`.
+CMD ["sh", "-c", "pnpm exec prisma migrate deploy && node prisma/seed.js && node dist/main.js"]

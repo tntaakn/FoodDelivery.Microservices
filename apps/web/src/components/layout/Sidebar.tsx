@@ -114,7 +114,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
         <div className="border-t border-slate-100 px-4 py-3 text-[10px] leading-relaxed text-slate-400">
           DDD · CQRS · VSA · RabbitMQ
           <br />
-          gateway · restaurant · cart · order · payment
+          gateway · restaurant · cart · order · payment · chat
         </div>
       </aside>
     </>

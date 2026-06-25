@@ -1,0 +1,68 @@
+// User profile bounded context — Prisma schema.
+// Keycloak remains the identity provider; this service stores application-level
+// profile data and compact order snapshots for fast customer history/stats.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum OrderStatus {
+  PENDING
+  COOKING
+  DELIVERING
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentMethod {
+  COD
+  VNPAY
+}
+
+model UserProfile {
+  userId         String              @id
+  email          String?
+  displayName    String?
+  phone          String?
+  defaultAddress String?
+  roles          String[]            @default([])
+  lastSeenAt     DateTime?
+  orders         UserOrderSnapshot[]
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+}
+
+model UserOrderSnapshot {
+  orderId         String        @id
+  cartId          String
+  customer        UserProfile   @relation(fields: [customerId], references: [userId], onDelete: Cascade)
+  customerId      String
+  restaurantId    String
+  status          OrderStatus
+  paymentMethod   PaymentMethod
+  totalMinor      Int
+  itemCount       Int
+  items           Json
+  deliveryAddress String
+  orderedAt       DateTime
+  completedAt     DateTime?
+  cancelledAt     DateTime?
+  lastEventAt     DateTime
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([customerId, orderedAt])
+  @@index([customerId, status])
+  @@index([restaurantId])
+}
+
+model ProcessedEvent {
+  eventId     String   @id
+  eventName   String
+  processedAt DateTime @default(now())
+}

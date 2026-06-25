@@ -30,7 +30,7 @@ export const STATUS_META: Record<OrderStatus, StatusMeta> = {
     description: 'Đơn vừa tạo, chờ nhà hàng xác nhận.',
   },
   COOKING: {
-    label: 'Đang nấu',
+    label: 'Đang chuẩn bị',
     tone: 'orange',
     step: 1,
     description: 'Nhà hàng đã nhận và đang chuẩn bị món.',
@@ -65,8 +65,9 @@ export const STATUS_FLOW: OrderStatus[] = [
 
 /**
  * The backend state machine (order-service `Order.changeStatus`):
- * PENDING → COOKING → DELIVERING → COMPLETED; CANCELLED from any non-terminal;
- * COMPLETED/CANCELLED are terminal.
+ * PENDING → COOKING → DELIVERING → COMPLETED; CANCELLED from any non-terminal.
+ * COOKING means "đang chuẩn bị"; DELIVERING is reached only after both
+ * restaurant handoff and shipper pickup confirmations are recorded.
  */
 export const ALL_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   PENDING: [OrderStatus.COOKING, OrderStatus.CANCELLED],
@@ -79,8 +80,9 @@ export const ALL_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
 /**
  * Frontend-only role authorization for driving the state machine (the real backend
  * does NOT role-gate update-status yet — see CONTEXT.md follow-ups). This models
- * the intended hand-off: customer orders → restaurant confirms (COOKING) →
- * shipper picks up (DELIVERING) → shipper delivers (COMPLETED).
+ * the intended hand-off: customer orders → restaurant confirms/prepares
+ * (COOKING) → restaurant and shipper both confirm pickup (DELIVERING) →
+ * shipper delivers (COMPLETED).
  */
 export const ROLE_TRANSITIONS: Record<Role, Partial<Record<OrderStatus, OrderStatus[]>>> = {
   admin: {},
@@ -90,11 +92,11 @@ export const ROLE_TRANSITIONS: Record<Role, Partial<Record<OrderStatus, OrderSta
   },
   restaurant: {
     PENDING: [OrderStatus.COOKING, OrderStatus.CANCELLED],
-    COOKING: [OrderStatus.CANCELLED],
+    COOKING: [OrderStatus.DELIVERING, OrderStatus.CANCELLED],
   },
   shipper: {
     COOKING: [OrderStatus.DELIVERING],
-    DELIVERING: [OrderStatus.COMPLETED],
+    DELIVERING: [OrderStatus.COMPLETED, OrderStatus.CANCELLED],
   },
 };
 
@@ -105,8 +107,8 @@ export function allowedTransitions(role: Role, from: OrderStatus): OrderStatus[]
 
 /** Human label for the action that performs a transition. */
 export const TRANSITION_LABEL: Partial<Record<OrderStatus, string>> = {
-  COOKING: 'Xác nhận & nấu',
-  DELIVERING: 'Nhận đơn & lấy hàng',
+  COOKING: 'Xác nhận & chuẩn bị',
+  DELIVERING: 'Đã nhận hàng',
   COMPLETED: 'Đã giao xong',
   CANCELLED: 'Hủy đơn',
 };
@@ -183,7 +185,7 @@ export const APP_FLAVOR: AppFlavor = parseAppFlavor(import.meta.env.VITE_APP_KIN
 
 /* ───────────────────────── Service topology ────────────────────────────── */
 
-export type ServiceKind = 'edge' | 'service' | 'broker' | 'cache' | 'db';
+export type ServiceKind = 'edge' | 'service' | 'identity' | 'broker' | 'cache' | 'db';
 
 export interface ServiceNode {
   id: string;
@@ -201,33 +203,51 @@ export const SERVICE_NODES: ServiceNode[] = [
   { id: 'customer-web', label: 'customer-app', kind: 'edge', port: '3001', lane: 0, tone: 'brand', note: 'Khách hàng đặt món.' },
   { id: 'restaurant-web', label: 'restaurant-app', kind: 'edge', port: '3002', lane: 0, tone: 'emerald', note: 'Nhà hàng quản lý menu và đơn.' },
   { id: 'shipper-web', label: 'shipper-app', kind: 'edge', port: '3003', lane: 0, tone: 'sky', note: 'Tài xế nhận và giao đơn.' },
-  { id: 'gateway', label: 'api-gateway', kind: 'edge', port: '5000', lane: 1, tone: 'violet', note: 'Trạm gác: CORS + verify JWT + proxy.' },
+  { id: 'gateway', label: 'api-gateway', kind: 'edge', port: '5000', lane: 1, tone: 'violet', note: 'Trạm gác: CORS + verify token + proxy.' },
+  { id: 'keycloak', label: 'keycloak', kind: 'identity', port: '8080', lane: 1, tone: 'slate', note: 'OIDC realm food-delivery + JWKS.' },
   { id: 'restaurant', label: 'restaurant-service', kind: 'service', port: '5001', lane: 2, tone: 'emerald', note: 'Nhà hàng / Menu / Món (Postgres).' },
   { id: 'cart', label: 'cart-service', kind: 'service', port: '5002', lane: 2, tone: 'brand', note: 'Giỏ hàng (Redis) + phát cart.checkout.' },
   { id: 'order', label: 'order-service', kind: 'service', port: '5003', lane: 2, tone: 'amber', note: 'Đơn hàng (Postgres) + hứng cart.checkout.' },
   { id: 'payment', label: 'payment-service', kind: 'service', port: '5004', lane: 2, tone: 'sky', note: 'VNPay URL/IPN + phát payment.completed.' },
+  { id: 'chat', label: 'chat-service', kind: 'service', port: '5005', lane: 2, tone: 'violet', note: 'Hội thoại theo đơn hàng (Postgres).' },
+  { id: 'user-profile', label: 'user-profile-service', kind: 'service', port: '5006', lane: 2, tone: 'slate', note: 'Hồ sơ người dùng và snapshot lịch sử đơn.' },
   { id: 'rabbitmq', label: 'RabbitMQ', kind: 'broker', port: '5673', lane: 3, tone: 'orange', note: 'Message broker (checkout/payment queues).' },
   { id: 'redis', label: 'Redis', kind: 'cache', port: '6380', lane: 3, tone: 'rose', note: 'Cache giỏ hàng (TTL 24h).' },
   { id: 'restaurant-db', label: 'restaurant-db', kind: 'db', port: '5431', lane: 3, tone: 'emerald', note: 'Postgres của restaurant-service.' },
   { id: 'order-db', label: 'order-db', kind: 'db', port: '5532', lane: 3, tone: 'amber', note: 'Postgres của order-service.' },
+  { id: 'chat-db', label: 'chat-db', kind: 'db', port: '5632', lane: 3, tone: 'violet', note: 'Postgres của chat-service.' },
+  { id: 'user-profile-db', label: 'user-profile-db', kind: 'db', port: '5732', lane: 3, tone: 'slate', note: 'Postgres của user-profile-service.' },
 ];
 
 /** Routing keys / queues on the broker (mirror @food-delivery/shared-events). */
 export const EVENT_PATTERNS = {
   CART_CHECKOUT: 'cart.checkout',
   PAYMENT_COMPLETED: 'payment.completed',
+  DELIVERY_ASSIGNED: 'delivery.assigned',
+  ORDER_CLOSED: 'order.closed',
   ORDER_CREATED: 'order.created',
+  ORDER_STATUS_CHANGED: 'order.status.changed',
   MENU_ITEM_UPDATED: 'menu.item.updated',
 } as const;
 
 export const CART_CHECKOUT_QUEUE = 'cart_checkout_queue';
 export const PAYMENT_COMPLETED_QUEUE = 'payment_completed_queue';
+export const CHAT_LIFECYCLE_QUEUE = 'chat_lifecycle_queue';
+export const USER_PROFILE_QUEUE = 'user_profile_queue';
 
 /* ───────────────────────── Config defaults ─────────────────────────────── */
 
 export const DEFAULT_GATEWAY_URL = 'http://localhost:5000';
-/** Dev-only local compose secret; user can override in Settings for other environments. */
-export const DEFAULT_JWT_SECRET = 'dev-only-secret-change-me-2026';
+export const DEFAULT_KEYCLOAK_URL = 'http://localhost:8080';
+export const DEFAULT_KEYCLOAK_REALM = 'food-delivery';
+export const DEFAULT_KEYCLOAK_CLIENT_ID = 'food-delivery-web';
+
+export const KEYCLOAK_URL =
+  import.meta.env.VITE_KEYCLOAK_URL ?? DEFAULT_KEYCLOAK_URL;
+export const KEYCLOAK_REALM =
+  import.meta.env.VITE_KEYCLOAK_REALM ?? DEFAULT_KEYCLOAK_REALM;
+export const KEYCLOAK_CLIENT_ID =
+  import.meta.env.VITE_KEYCLOAK_CLIENT_ID ?? DEFAULT_KEYCLOAK_CLIENT_ID;
 
 export const LS_KEYS = {
   settings: 'foodflow.settings.v1',

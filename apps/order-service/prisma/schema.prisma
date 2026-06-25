@@ -14,7 +14,7 @@ datasource db {
 
 enum OrderStatus {
   PENDING    // created from CartCheckoutEvent, awaiting restaurant acceptance
-  COOKING    // đang nấu
+  COOKING    // đang chuẩn bị
   DELIVERING // đang giao
   COMPLETED
   CANCELLED
@@ -35,6 +35,8 @@ model Order {
   restaurantId String
   assignedShipperId   String?
   assignedShipperName String?
+  restaurantHandoffConfirmedAt DateTime?
+  shipperPickupConfirmedAt     DateTime?
   // Where the order is delivered (carried on the CartCheckoutEvent).
   deliveryAddress String
   status       OrderStatus @default(PENDING)

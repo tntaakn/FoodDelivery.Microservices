@@ -1,7 +1,8 @@
-import { signJwtHS256 } from '@/lib/jwt';
 import {
   type AdminOrderView,
   type CartView,
+  type ChatMessageView,
+  type ConversationView,
   type CreateMenuDto,
   type CreateMenuItemDto,
   type CreateRestaurantDto,
@@ -9,8 +10,10 @@ import {
   type OrderDetailView,
   type PaymentMethod,
   type OrderStatus,
+  type UpdateStatusResult,
   type OrderSummaryView,
   type RestaurantListItem,
+  type UserProfileView,
 } from '@/lib/types';
 import { apiError, type ApiRuntime } from './context';
 
@@ -20,7 +23,7 @@ interface RequestOptions {
   method: Method;
   path: string;
   body?: unknown;
-  /** Protected routes need a signed JWT (cart, orders, restaurant writes). */
+  /** Protected routes need a Keycloak access token. */
   auth?: boolean;
 }
 
@@ -29,6 +32,8 @@ function serviceFor(path: string): string {
   if (path.startsWith('/api/v1/cart')) return 'cart';
   if (path.startsWith('/api/v1/orders')) return 'order';
   if (path.startsWith('/api/v1/payments')) return 'payment';
+  if (path.startsWith('/api/v1/chats')) return 'chat';
+  if (path.startsWith('/api/v1/users')) return 'user-profile';
   return 'restaurant';
 }
 
@@ -44,18 +49,16 @@ export class RealClient {
     const base = this.rt.getGatewayUrl().replace(/\/+$/, '');
     const url = `${base}${path}`;
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    let authDetail = 'public';
 
     if (auth) {
       const user = this.rt.getAuth();
-      if (!user) throw apiError(401, 'Unauthorized', 'Cần đăng nhập để ký JWT.');
-      try {
-        const token = await signJwtHS256(
-          { sub: user.sub, email: user.email, roles: user.roles },
-          this.rt.getJwtSecret(),
-        );
-        headers.Authorization = `Bearer ${token}`;
-      } catch {
-        throw apiError(500, 'JWT Error', 'Không ký được JWT — kiểm tra JWT secret trong Cài đặt.');
+      if (!user) throw apiError(401, 'Unauthorized', 'Cần đăng nhập.');
+      if (user.accessToken) {
+        headers.Authorization = `Bearer ${user.accessToken}`;
+        authDetail = 'Authorization: Bearer <Keycloak JWT>';
+      } else {
+        throw apiError(401, 'Unauthorized', 'Phiên hiện tại không có Keycloak access token. Hãy đăng nhập lại.');
       }
     }
 
@@ -100,7 +103,7 @@ export class RealClient {
       status: res.status,
       ok: res.ok,
       durationMs,
-      detail: auth ? 'Authorization: Bearer <JWT HS256>' : 'public',
+      detail: authDetail,
       payload: parsed,
     });
     // Show the gateway routing the request onward.
@@ -188,7 +191,7 @@ export class RealClient {
     return this.request<OrderDetailView>({ method: 'GET', path: `/api/v1/orders/${orderId}`, auth: true });
   }
   updateOrderStatus(orderId: string, status: OrderStatus) {
-    return this.request<unknown>({ method: 'PATCH', path: `/api/v1/orders/${orderId}/status`, body: { status }, auth: true });
+    return this.request<UpdateStatusResult>({ method: 'PATCH', path: `/api/v1/orders/${orderId}/status`, body: { status }, auth: true });
   }
   listOrdersByRestaurant(restaurantId: string) {
     return this.request<AdminOrderView[]>({ method: 'GET', path: `/api/v1/orders/restaurant/${restaurantId}`, auth: true });
@@ -198,6 +201,31 @@ export class RealClient {
   }
   assignDelivery(orderId: string, shipperName: string) {
     return this.request<AdminOrderView>({ method: 'PATCH', path: `/api/v1/orders/${orderId}/assignment`, body: { shipperName }, auth: true });
+  }
+
+  /* user-profile-service */
+  getMyProfile() {
+    return this.request<UserProfileView>({ method: 'GET', path: '/api/v1/users/me', auth: true });
+  }
+
+  /* chat-service */
+  listConversations(params?: { orderId?: string; restaurantId?: string }) {
+    const search = new URLSearchParams();
+    if (params?.orderId) search.set('orderId', params.orderId);
+    if (params?.restaurantId) search.set('restaurantId', params.restaurantId);
+    const suffix = search.toString() ? `?${search.toString()}` : '';
+    return this.request<ConversationView[]>({ method: 'GET', path: `/api/v1/chats/conversations${suffix}`, auth: true });
+  }
+  listMessages(conversationId: string) {
+    return this.request<ChatMessageView[]>({ method: 'GET', path: `/api/v1/chats/conversations/${conversationId}/messages`, auth: true });
+  }
+  sendMessage(conversationId: string, body: string, senderName?: string) {
+    return this.request<ChatMessageView>({
+      method: 'POST',
+      path: `/api/v1/chats/conversations/${conversationId}/messages`,
+      body: { body, senderName },
+      auth: true,
+    });
   }
 }
 

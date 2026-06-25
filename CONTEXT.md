@@ -1,6 +1,6 @@
 # CONTEXT - FoodDelivery.Microservices
 
-Last updated: 2026-06-23
+Last updated: 2026-06-24
 
 This is the single source of truth for project context. The old `NOTE.md` and
 `description.md` files were merged here and removed. Do not recreate separate
@@ -22,6 +22,10 @@ using microservices, DDD, CQRS, and Vertical Slice Architecture.
 The backend is dockerized and runs through `docker compose`. The frontend apps
 are not dockerized yet and run on the host with Vite.
 
+`README.md` was synchronized on 2026-06-24 with the current service topology and
+now includes a Mermaid architecture diagram. Keep README high-level; detailed
+decisions, runbook notes, known gaps, and troubleshooting stay in this file.
+
 | Area | Current decision |
 | --- | --- |
 | Runtime | Node.js >= 22 |
@@ -29,9 +33,10 @@ are not dockerized yet and run on the host with Vite.
 | Monorepo | Turborepo + pnpm workspaces |
 | Backend framework | NestJS |
 | Architecture | DDD + CQRS (`@nestjs/cqrs`) + Vertical Slice Architecture |
-| Database | PostgreSQL + Prisma for restaurant and order services |
+| Database | PostgreSQL + Prisma for restaurant, order, chat, and user-profile services |
 | Cache | Redis for cart service |
 | Messaging | RabbitMQ via `@nestjs/microservices` + `amqplib` |
+| Identity | Keycloak local OIDC (`food-delivery` realm) |
 | Frontend | Vite + React 19 + TypeScript + Tailwind v4 + Zustand |
 | Local runtime | Docker Compose for backend, Vite dev servers for frontend apps |
 
@@ -52,8 +57,13 @@ loading nvm so new interactive shells use Node 22.
 | `cart-service` | 5002 | Built, Dockerized | Redis-backed cart and checkout publisher |
 | `order-service` | 5003 | Built, Dockerized | HTTP order API and RabbitMQ checkout consumer |
 | `payment-service` | 5004 | Built, Dockerized | VNPay payment URL/IPN integration and payment event publisher |
+| `chat-service` | 5005 | Built, Dockerized | Order-scoped chat between shipper/customer and shipper/restaurant |
+| `user-profile-service` | 5006 | Built, Dockerized | Keycloak-backed app profiles, order history snapshots, and customer stats |
+| `keycloak` | 8080 | Dockerized | Local OIDC identity provider, realm `food-delivery` |
 | `restaurant-db` | 5431 -> 5432 | Dockerized | PostgreSQL database `restaurant_db` |
 | `order-db` | 5532 -> 5432 | Dockerized | PostgreSQL database `order_db` |
+| `chat-db` | 5632 -> 5432 | Dockerized | PostgreSQL database `chat_db` |
+| `user-profile-db` | 5732 -> 5432 | Dockerized | PostgreSQL database `user_profile_db` |
 | `cart-redis` | 6380 -> 6379 | Dockerized | Redis cart store |
 | `message-broker` | 5673 -> 5672, 15673 -> 15672 | Dockerized | RabbitMQ AMQP and management UI |
 
@@ -61,7 +71,15 @@ Dev credentials:
 
 - PostgreSQL: `food_delivery_user` / `SecurePassword123`
 - RabbitMQ Management UI: `http://localhost:15673`, `guest` / `guest`
-- Compose gateway JWT secret: `dev-only-secret-change-me-2026`
+- Keycloak Admin Console: `http://localhost:8080`, master admin `admin` / `admin`
+- Keycloak realm `food-delivery`, public client `food-delivery-web`
+- Keycloak sample users:
+  - `admin` / `admin123` -> role `admin`
+  - `lan` / `customer123` -> role `customer`
+  - `pho1979` / `restaurant123` -> role `restaurant`
+  - `shipperhung` / `shipper123` -> role `shipper`
+- Compose gateway `JWT_SECRET`: `dev-only-secret-change-me-2026` (legacy env;
+  frontend login does not use it)
 
 ## Local Runbook
 
@@ -86,6 +104,9 @@ curl http://localhost:5001/health
 curl http://localhost:5002/health
 curl http://localhost:5003/health
 curl http://localhost:5004/health
+curl http://localhost:5005/health
+curl http://localhost:5006/health
+curl http://localhost:8080/realms/food-delivery/.well-known/openid-configuration
 ```
 
 Run frontend apps on the host. Each command starts the same Vite codebase in a
@@ -106,12 +127,39 @@ make sure the backend is running.
 In Settings:
 
 1. Keep Gateway URL as `http://localhost:5000`.
-2. Keep JWT secret as `dev-only-secret-change-me-2026` unless gateway
-   `JWT_SECRET` was changed.
 
-The frontend signs local HS256 JWTs in the browser because there is no real auth
-service yet. The gateway CORS allow-list includes `http://localhost:3000`,
-`:3001`, `:3002`, and `:3003`.
+Real login/register uses Keycloak Authorization Code + PKCE. The frontend keeps
+the Keycloak access token in the local persisted session and sends it to the
+gateway. After callback success it best-effort calls `GET /api/v1/users/me`
+through the gateway so `user-profile-service` can upsert the app profile from
+the current Keycloak claims. The gateway CORS allow-list includes
+`http://localhost:3000`, `:3001`, `:3002`, and `:3003`.
+
+2026-06-24 Keycloak callback fix:
+
+- Restaurant and shipper login were reported as hanging on
+  `Đang hoàn tất đăng nhập ...`.
+- Root frontend issue found: the callback's React StrictMode one-shot guard used
+  a cleanup-local `cancelled` flag, so callback errors could be swallowed in dev
+  and the page stayed on the loading state forever.
+- `AuthCallbackPage` now keeps a separate mounted/active ref. StrictMode can
+  still probe the effect, but Keycloak errors now render the error state instead
+  of leaving the spinner.
+- `exchangeCode` now aborts the Keycloak token request after 15 seconds and
+  parses Keycloak JSON error messages into readable UI errors.
+- Normal login now clears the browser's current Keycloak SSO session first:
+  `startKeycloakAuth('login', ...)` stores the PKCE session, redirects through
+  Keycloak's logout endpoint, returns to `/login?kc_continue=1`, then continues
+  to the authorization endpoint with `prompt=login`. This prevents Keycloak from
+  locking the restaurant/shipper login screen to a previously authenticated
+  account and asking only for that account's password.
+- The local Keycloak client was updated live on 2026-06-24 and the realm import
+  now allows post-logout redirects to `/login*` on ports 3000-3003. Without that
+  client setting, Keycloak rejects the logout hop with `Invalid redirect uri`.
+- Live local Keycloak was checked on 2026-06-24: client
+  `food-delivery-web` has redirect URIs and web origins for ports 3000-3003,
+  `pho1979` has realm role `restaurant`, and `shipperhung` has realm role
+  `shipper`.
 
 Stop or reset:
 
@@ -120,7 +168,8 @@ docker compose down
 docker compose down -v
 ```
 
-`docker compose down -v` wipes local Postgres, Redis, and RabbitMQ volumes.
+`docker compose down -v` wipes local Postgres, Redis, RabbitMQ, and Keycloak
+volumes. Use it if you need Keycloak to re-import a changed realm file.
 
 ### VNPay Sandbox / Ngrok
 
@@ -147,31 +196,33 @@ never reaches RabbitMQ/order-service. The current session used:
 
 ## Fresh Database Seed
 
-There is no committed seed script yet. If volumes are empty, the frontend still
-connects to the API, but restaurant data may be empty until you create data.
-
-Quick seed through `restaurant-service`:
+`restaurant-service` now owns a committed Prisma seed script at
+`apps/restaurant-service/prisma/seed.js`. Its Docker entrypoint runs:
 
 ```bash
-restaurant_id=$(curl -s -X POST http://localhost:5001/api/v1/restaurants \
-  -H 'Content-Type: application/json' \
-  -d '{"name":"Pho Local API","address":"12 Ly Quoc Su, Ha Noi","phone":"024 0000 0000"}' \
-  | node -pe "JSON.parse(require('fs').readFileSync(0,'utf8')).id")
-
-menu_id=$(curl -s -X POST "http://localhost:5001/api/v1/restaurants/$restaurant_id/menus" \
-  -H 'Content-Type: application/json' \
-  -d '{"name":"Menu chinh"}' \
-  | node -pe "JSON.parse(require('fs').readFileSync(0,'utf8')).id")
-
-curl -X POST "http://localhost:5001/api/v1/restaurants/$restaurant_id/menus/$menu_id/items" \
-  -H 'Content-Type: application/json' \
-  -d '{"name":"Pho bo tai","description":"Mon seed API de demo gio hang va checkout","priceMinor":55000,"isAvailable":true}'
+pnpm exec prisma migrate deploy && node prisma/seed.js && node dist/main.js
 ```
 
-Check through the gateway:
+The seed is idempotent through fixed IDs and currently creates four restaurants
+with menus/items: `Pho 1979`, `Bun Cha Ha Noi`, `Com Tam Sai Gon`, and
+`Pizza Forno`.
+
+2026-06-24 live local DB refresh: `node prisma/seed.js` was re-run inside
+`restaurant-service-container`. The four committed seed restaurants/items are
+active and available through the gateway. The local restaurant DB also had one
+pre-existing live-created restaurant (`Pho Demo Live`); it was preserved.
+
+Run manually on the host only when `DATABASE_URL` points at the restaurant DB:
+
+```bash
+pnpm --filter @food-delivery/restaurant-service db:seed
+```
+
+Check seeded data through the gateway:
 
 ```bash
 curl http://localhost:5000/api/v1/restaurants
+curl http://localhost:5000/api/v1/restaurants/seed-restaurant-pho-1979/menus
 ```
 
 ## Connection Rules
@@ -181,21 +232,31 @@ service names and container ports:
 
 - `restaurant-db:5432`
 - `order-db:5432`
+- `chat-db:5432`
+- `user-profile-db:5432`
 - `cart-redis:6379`
 - `message-broker:5672`
+- `keycloak:8080`
 - `restaurant-service:5001`
 - `cart-service:5002`
 - `order-service:5003`
 - `payment-service:5004`
+- `chat-service:5005`
+- `user-profile-service:5006`
 
 When running an app on the host with `pnpm dev`, use host ports instead:
 
 - `localhost:5431` for restaurant Postgres
 - `localhost:5532` for order Postgres
+- `localhost:5632` for chat Postgres
+- `localhost:5732` for user-profile Postgres
 - `localhost:6380` for Redis
 - `localhost:5673` for RabbitMQ
+- `localhost:8080` for Keycloak
 - `localhost:5001`, `localhost:5002`, `localhost:5003` for services
 - `localhost:5004` for payment-service
+- `localhost:5005` for chat-service
+- `localhost:5006` for user-profile-service
 
 The committed `.env.example` files document local API settings. Compose injects
 Docker-mode environment variables directly and does not rely on local `.env`
@@ -213,9 +274,18 @@ files.
 - `bodyParser: false` is required so proxy middleware can stream POST/PUT/PATCH
   bodies to downstream services.
 - Gateway strips client-sent `x-user-*` headers and re-injects trusted
-  `x-user-id`, `x-user-email`, and `x-user-roles` from a verified HS256 JWT.
+  `x-user-id`, `x-user-email`, and `x-user-roles` from a verified token.
+- Accepted auth tokens:
+  - Keycloak RS256 access tokens from issuer
+    `http://localhost:8080/realms/food-delivery`, JWKS fetched from
+    `KEYCLOAK_JWKS_URI` (`http://keycloak:8080/...` inside Docker), roles read
+    from `realm_access.roles` / client roles and filtered to
+    `admin`, `customer`, `restaurant`, `shipper`.
+- The canonical customer role remains `customer`; no separate `user` role was
+  added.
 - Public routes: `GET /api/v1/restaurants/**`.
-- Protected routes: all cart routes, all order routes, and restaurant writes.
+- Protected routes: all cart routes, all order routes, all chat routes, all
+  user-profile routes, and restaurant writes.
 - Payment callback routes (`/api/v1/payments/**`) are proxied publicly so VNPay
   can call IPN/return through the gateway. The internal create-payment command is
   protected downstream by `x-internal-api-key` in payment-service.
@@ -266,11 +336,21 @@ files.
   `Order.cartId` in one Prisma transaction.
 - Payment branch:
   - `COD`: order is created and immediately advanced from `PENDING` to
-    `COOKING`.
+    `COOKING`. In the UI/business language, `COOKING` now means
+    "Đang chuẩn bị" rather than "Đang nấu".
   - `VNPAY`: order-service calls payment-service internally to create a VNPay
     sandbox payment URL, stores it on the order, and keeps the order `PENDING`.
 - Consumes `PaymentCompletedEvent` from `payment_completed_queue`; when amount
-  matches the order total, a pending VNPay order moves to `COOKING`.
+  matches the order total, a pending VNPay order moves to `COOKING`/preparing.
+- Publishes compact profile read-model events to `user_profile_queue`:
+  - `OrderCreatedEvent` (`order.created`) after a new order is persisted. The
+    event includes the persisted initial status, payment method, delivery
+    address, total, and frozen order lines.
+  - `OrderStatusChangedEvent` (`order.status.changed`) after payment completion
+    or status updates change the order status. Shipper assignment alone no
+    longer emits a status event because it no longer changes the order status.
+    The event repeats the compact order snapshot so consumers can upsert
+    idempotently.
 - `Order` aggregate owns status transitions and recomputes total money from
   order lines.
 - Customer query endpoints are owner-scoped by `x-user-id`; other users see 404.
@@ -278,19 +358,42 @@ files.
   - `GET /api/v1/orders/restaurant/:restaurantId` for restaurant/admin users.
   - `GET /api/v1/orders/deliveries/active` for shipper/admin users.
   - `PATCH /api/v1/orders/:id/assignment` for shipper/admin users to claim a
-    `COOKING` order, set `assignedShipperId/assignedShipperName`, and advance it
-    to `DELIVERING`.
-- Status flow: `PENDING -> COOKING -> DELIVERING -> COMPLETED`, and
+    `COOKING`/preparing order and set
+    `assignedShipperId/assignedShipperName`. Assignment no longer advances the
+    order to `DELIVERING`; it only reserves the order for that shipper so it
+    disappears from other shippers' available board.
+- When delivery assignment succeeds, order-service publishes
+  `DeliveryAssignedEvent` (`delivery.assigned`) to `chat_lifecycle_queue`.
+  chat-service consumes it and opens exactly two conversations for the order:
+  shipper/customer and shipper/restaurant.
+- When an order reaches `COMPLETED` or `CANCELLED`, order-service publishes
+  `OrderClosedEvent` (`order.closed`) to `chat_lifecycle_queue`. chat-service
+  consumes it and closes every conversation for that order.
+- Status flow: `PENDING -> COOKING/preparing -> DELIVERING -> COMPLETED`, and
   `CANCELLED` from non-terminal states.
-- `PATCH /api/v1/orders/:id/status` still uses the domain state machine.
-  Customers remain owner-scoped; operational roles (`admin`, `restaurant`,
-  `shipper`) can update cross-role board orders. This is coarse role handling,
-  not full restaurant ownership/shipper assignment authorization.
-- `OrderCreatedEvent` contract exists but publishing is deferred.
-- Order rows include nullable `assignedShipperId` and `assignedShipperName`.
-  There is still no user/profile service or restaurant lookup enrichment in
-  order-service, so cross-role board display names currently fall back to short
-  labels derived from IDs.
+- The `COOKING -> DELIVERING` transition is guarded by a two-sided pickup
+  handoff:
+  - `restaurantHandoffConfirmedAt` is set when the restaurant clicks
+    "Đã giao cho tài xế".
+  - `shipperPickupConfirmedAt` is set when the assigned shipper clicks
+    "Đã nhận hàng".
+  - The order moves to `DELIVERING` only after both timestamps are present.
+    Either side can confirm first; the first confirmation leaves the order in
+    `COOKING`.
+- `PATCH /api/v1/orders/:id/status` still uses the domain state machine for
+  ordinary transitions, but intercepts `COOKING -> DELIVERING` to record the
+  two handoff confirmations. Customers remain owner-scoped; operational roles
+  (`admin`, `restaurant`, `shipper`) can update cross-role board orders. This is
+  coarse role handling, not full restaurant ownership authorization. Shipper
+  pickup confirmation is scoped to the assigned shipper.
+- Order rows include nullable `assignedShipperId`, `assignedShipperName`,
+  `restaurantHandoffConfirmedAt`, and `shipperPickupConfirmedAt`.
+  The order-service still does not call user-profile-service or
+  restaurant-service for board display-name enrichment, so cross-role board
+  names currently fall back to short labels derived from IDs.
+- Migration `20260624170000_add_delivery_handoff_confirmations` adds the two
+  handoff timestamp columns. It was applied to the live local order DB on
+  2026-06-24 by rebuilding/recreating `order-service`.
 - Remaining hardening: dead-letter queue, retry backoff, and full role/resource
   authorization for status updates.
 
@@ -311,10 +414,110 @@ files.
 - Sandbox config lives in Docker Compose for local development. Do not use the
   sandbox terminal/hash secret for production payments.
 
+### Chat Service
+
+- NestJS app on port 5005.
+- Hybrid app: HTTP API plus RabbitMQ consumer for chat lifecycle events.
+- Owns a separate PostgreSQL database `chat_db` through Prisma; it does not
+  write into order-service tables.
+- HTTP API is proxied through the gateway under `/api/v1/chats/**`; all chat
+  routes are protected by gateway JWT validation.
+- Conversations are order-scoped and unique by `(orderId, kind)`.
+- Conversation lifecycle is automatic:
+  - `delivery.assigned` opens/upserts both allowed conversations as `OPEN`.
+  - `order.closed` marks conversations for the order as `CLOSED` and sets
+    `closedAt`.
+  - Closed conversations remain readable but reject new messages.
+- Supported conversation kinds:
+  - `SHIPPER_CUSTOMER` for shipper/customer messages.
+  - `SHIPPER_RESTAURANT` for shipper/restaurant messages.
+- Tables:
+  - `Conversation`: `orderId`, `kind`, `status`, nullable `customerId`,
+    `restaurantId`, `shipperId`, nullable `closedAt`, timestamps.
+  - `ChatMessage`: `conversationId`, `senderId`, `senderRole`, optional
+    `senderName`, `body`, `createdAt`.
+- Current endpoints:
+  - `GET /api/v1/chats/conversations?orderId=&restaurantId=`
+  - `GET /api/v1/chats/conversations/:conversationId/messages`
+  - `POST /api/v1/chats/conversations/:conversationId/messages`
+- There is intentionally no browser-facing "create conversation" route; chat
+  threads are created only by order lifecycle events.
+- The service trusts only gateway-injected `x-user-id` and `x-user-roles` for
+  identity. Clients never provide `senderId`.
+- Customer and shipper access is participant-id scoped. Restaurant access is
+  role-gated and filtered by `restaurantId` on list routes because the project
+  still lacks a persisted user-to-restaurant ownership model.
+- Delivery/order authorization is intentionally coarse for now: chat-service
+  does not call order-service to verify that a conversation's `orderId` belongs
+  to those participants. This mirrors the current cross-role board constraints
+  and should be hardened when resource ownership is modeled.
+
+### User Profile Service
+
+- NestJS hybrid app on port 5006: HTTP profile API plus RabbitMQ consumer.
+- Owns a separate PostgreSQL database `user_profile_db` through Prisma; it does
+  not write into Keycloak, order-service tables, or chat-service tables.
+- Keycloak remains the identity provider. The canonical application user id is
+  the Keycloak access-token `sub`, forwarded by the gateway as `x-user-id`.
+- HTTP API is proxied through the gateway under `/api/v1/users/**`; all routes
+  are protected by gateway JWT validation.
+- Current endpoints:
+  - `GET /api/v1/users/me`: upserts/returns the current app profile, refreshes
+    `email`, `roles`, and `lastSeenAt` from trusted gateway headers, and embeds
+    current order stats.
+  - `PATCH /api/v1/users/me`: updates only app-local profile fields
+    `displayName`, `phone`, and `defaultAddress`; `userId`, `email`, and roles
+    remain token-derived.
+  - `GET /api/v1/users/me/orders?limit=`: returns compact order snapshots for
+    the authenticated user, newest first. Default limit is 50, max is 100.
+  - `GET /api/v1/users/me/stats`: returns totals derived from snapshots:
+    active/completed/cancelled counts, total spent on completed orders, average
+    completed order value, last order/completion timestamps, and favorite
+    restaurant id by completed-order count.
+- Tables:
+  - `UserProfile`: `userId`, optional `email`, optional app-local
+    `displayName`, `phone`, `defaultAddress`, `roles`, nullable `lastSeenAt`,
+    timestamps.
+  - `UserOrderSnapshot`: `orderId`, `cartId`, `customerId`, `restaurantId`,
+    status, payment method, total, item count, frozen line-item JSON,
+    `deliveryAddress`, `orderedAt`, nullable `completedAt`/`cancelledAt`,
+    `lastEventAt`, timestamps.
+  - `ProcessedEvent`: one row per consumed order profile event for idempotency.
+- Consumes `order.created` and `order.status.changed` from
+  `user_profile_queue` with manual ACK. Duplicate `eventId` is ignored; transient
+  Prisma/connectivity errors are requeued.
+- The frontend Keycloak callback best-effort calls `GET /api/v1/users/me` after
+  successful login/register. Failure to sync profile does not block login.
+- This service is intentionally minimal for storage efficiency: it keeps compact
+  order snapshots and aggregate statistics rather than duplicating the full order
+  aggregate or owning auth credentials.
+
 ## Frontend Decisions
 
 - App is `@food-delivery/web` at `apps/web`. It is one Vite/React codebase with
   four app flavors selected by `VITE_APP_KIND`.
+- Login/register:
+  - Primary auth is Keycloak Authorization Code + PKCE through realm
+    `food-delivery` and public client `food-delivery-web`.
+  - Normal login first redirects through Keycloak logout and then continues from
+    `/login?kc_continue=1` to the authorization endpoint with `prompt=login`.
+    This clears the previous Keycloak SSO account before showing the credential
+    screen, so role-specific apps can switch from customer/admin to
+    restaurant/shipper accounts.
+  - `/auth/callback` exchanges the code for tokens, extracts roles, verifies
+    that the token has the current app's role, then stores the access token in
+    Zustand for gateway calls.
+  - The callback page is guarded as a one-shot effect because React StrictMode in
+    dev can run `useEffect` twice; without the guard the first pass consumes the
+    PKCE session and the second pass reports an invalid/expired state.
+  - Registration is exposed only in the customer app and creates customer users
+    by default. Restaurant, shipper, and admin accounts are seeded in Keycloak.
+  - After successful login/register, the callback best-effort calls
+    `GET /api/v1/users/me` so user-profile-service creates/refreshes the app
+    profile from trusted Keycloak-derived gateway headers.
+  - The old sample-account bypass button was removed. Protected frontend calls
+    require a Keycloak access token; persisted legacy demo sessions are discarded
+    on app load.
 - `system` runs on port 3000. It keeps login, only permits the `admin` role, and
   routes to `/system` by default. It has two main screens:
   - Admin Dashboard (`/admin`) for managing demo users, restaurants, and shippers.
@@ -331,43 +534,87 @@ files.
 - There is no app-level data-source toggle anymore; local runs assume Docker
   backend services are running.
 - Features with no backend endpoint still use a frontend-only extension layer:
-  reviews and some cross-role realtime flows. Reviews were explicitly skipped in
-  the 2026-06-23 backend-route completion pass.
+  reviews. Reviews were explicitly skipped in the 2026-06-23 backend-route
+  completion pass.
 - Restaurant-wide incoming order boards, shipper delivery boards, shipper
   assignment, cross-role status updates, and menu item availability toggles now
   call backend routes through the gateway.
-- Realtime is currently simulated/polled. Real WebSocket/SSE is planned.
-- The system app visualizes HTTP hops and event flow. Role-specific apps no
-  longer expose the system dock/sidebar route.
+- Delivery UI now models pickup as a two-sided handoff:
+  - Shipper "Đơn khả dụng" shows unassigned `COOKING`/preparing orders.
+  - Shipper "Nhận đơn" only assigns the order and opens chat; the order remains
+    `COOKING` and disappears from other shippers' available list.
+  - Shipper active deliveries include assigned `COOKING` orders so the driver
+    can travel to the restaurant and click "Đã nhận hàng".
+  - Restaurant incoming orders show "Đã giao cho tài xế" once a shipper is
+    assigned. Only after both restaurant and shipper confirmations does the
+    order display as `DELIVERING`.
+  - While `DELIVERING`, shipper can click "Đã giao xong" (`COMPLETED`) or
+    "Không liên hệ được" (`CANCELLED`).
+- Chat now uses backend `chat-service` routes and frontend HTTP polling. The
+  conversations are opened automatically when a shipper claims an order and
+  closed automatically when the order is completed or cancelled. Customer order
+  detail can open the existing shipper/customer chat once an order has an
+  assigned shipper. Shipper active deliveries can open both existing chats.
+  Restaurant incoming orders can open the existing shipper/restaurant chat once
+  a shipper is assigned.
+- Real WebSocket/SSE is still planned; current chat refresh is polling.
+- The system app visualizes HTTP hops and event flow, including
+  Keycloak, `user-profile-service`, `chat-db`, and `user-profile-db` in the
+  topology. System dashboard summary metrics now reflect API ports 5000-5006
+  and all four PostgreSQL databases instead of the older 5000-5004 / two-DB
+  view. Role-specific apps no longer expose the system dock/sidebar route.
+- `chat_lifecycle_queue` is represented in frontend constants alongside
+  `cart_checkout_queue`, `payment_completed_queue`, and `user_profile_queue`.
+- Important limitation: the current activity log is still an in-browser,
+  current-session visualization driven by frontend API calls. It is not yet a
+  backend-wide telemetry collector and does not automatically ingest activity
+  from other origins/ports unless those flows are performed in the same app
+  session or a real telemetry pipeline is added.
 
 ## Dockerization Decision
 
 The full backend runs in Docker. This is the supported local backend mode.
 
-Reason: restaurant-service and order-service both use Prisma in a pnpm
-monorepo. On host, `@prisma/client` generation can clobber the other service's
-client. On Windows, the query engine DLL can also be locked by a running
-service. Docker gives each service its own generated client and engine.
+Reason: restaurant-service, order-service, chat-service, and
+user-profile-service use Prisma in a pnpm monorepo. On host, `@prisma/client`
+generation can clobber the other service's client. On Windows, the query engine
+DLL can also be locked by a running service. Docker gives each service its own
+generated client and engine.
 
 The Prisma-backed service Dockerfiles keep an intact workspace stage so Prisma's
 generated `.prisma/client`, native engine, and CLI are present. Images are larger
 than ideal, but reliable for local work. Slimmer images are a later task.
 
+Keycloak runs as a Docker Compose service using
+`quay.io/keycloak/keycloak:25.0.6` with `start-dev --import-realm`. The realm
+file is committed at `config/keycloak/food-delivery-realm.json`. Existing
+Keycloak volumes are not overwritten by import; use `docker compose down -v`
+when changing seeded realm users/roles/clients locally.
+
 ## Known Gaps
 
-- No real auth-service, user database, signup, password validation, refresh
-  tokens, or production identity provider.
+- Keycloak local OIDC and user-profile-service are present, but there is still
+  no refresh-token handling in the frontend, production identity-provider
+  hardening, or user-to-restaurant/shipper resource ownership model.
 - Backend authorization is still coarse: JWT roles gate the new board/assignment
   routes, but there is no persisted restaurant ownership or shipper roster.
-- Reviews and realtime are still simulated in the frontend apps.
-- Cross-role order board names are fallback labels from IDs until a profile/user
-  source or restaurant-name enrichment exists.
+- Reviews remain simulated in the frontend apps.
+- Chat is persisted and lifecycle-managed through chat-service but still lacks
+  WebSocket/SSE, unread counts, attachments, moderation, and order-service
+  participant verification beyond the lifecycle events.
+- Cross-role order board names are fallback labels from IDs until order-service
+  enriches them from user-profile-service and restaurant-service.
+- User-profile order history is an event-driven read model. Publishing from
+  order-service is best-effort after order persistence; a broker outage can
+  delay profile snapshots until the action is retried or a repair job exists.
 - `apps/web` frontend apps are not dockerized yet.
-- No committed seed script.
 - ESLint/Prettier are not configured; `lint` currently means TypeScript
   type-checking for most workspaces.
 - No automated test suite is committed yet.
 - RabbitMQ publishing still lacks publisher confirms or transactional outbox.
+- Chat lifecycle event publishing from order-service is best-effort after the
+  order state change; a broker outage can delay automatic chat open/close until
+  the action is retried or a repair job exists.
 - No DLQ/backoff strategy for sustained consumer failures.
 - Host-mode Prisma remains fragile until each service uses a separate Prisma
   generated client output directory.
@@ -386,9 +633,29 @@ docker compose up -d --build
 docker compose ps
 ```
 
-When checking individual Prisma-backed services on the host, run restaurant and
-order service lint/build commands sequentially. Running their `prisma generate`
-steps in parallel can clobber the shared host `@prisma/client`.
+2026-06-24 handoff/change verification performed:
+
+```bash
+pnpm --filter @food-delivery/order-service lint
+pnpm --filter @food-delivery/web build
+docker compose up -d --build order-service
+docker exec restaurant-service-container node prisma/seed.js
+```
+
+Additional live workflow check used a temporary order inserted into `order_db`
+and direct order-service calls with trusted `x-user-*` headers:
+
+- `PATCH /api/v1/orders/:id/assignment` returned status `COOKING`.
+- Shipper `PATCH /api/v1/orders/:id/status` with `DELIVERING` returned status
+  `COOKING` and set `shipperPickupConfirmedAt`.
+- Restaurant `PATCH /api/v1/orders/:id/status` with `DELIVERING` then returned
+  status `DELIVERING`; the DB row had both handoff timestamps.
+- Temporary order/chat/profile read-model test rows were removed afterwards.
+
+When checking individual Prisma-backed services on the host, run restaurant,
+order, chat, and user-profile service lint/build commands sequentially. Running
+their `prisma generate` steps in parallel can clobber the shared host
+`@prisma/client`.
 
 Expected health endpoints:
 
@@ -396,6 +663,10 @@ Expected health endpoints:
 - `GET http://localhost:5001/health`
 - `GET http://localhost:5002/health`
 - `GET http://localhost:5003/health`
+- `GET http://localhost:5004/health`
+- `GET http://localhost:5005/health`
+- `GET http://localhost:5006/health`
+- `GET http://localhost:8080/realms/food-delivery/.well-known/openid-configuration`
 
 ## Troubleshooting
 
@@ -404,13 +675,28 @@ Expected health endpoints:
   unless service env is also updated.
 - Container cannot reach a dependency: check that the URL uses Docker service
   names, not `localhost`.
-- Protected requests return 401: the in-app JWT secret must match gateway
-  `JWT_SECRET`. For compose, use `dev-only-secret-change-me-2026`.
+- Protected requests return 401 with Keycloak login: check Keycloak is running,
+  the token issuer is `http://localhost:8080/realms/food-delivery`, gateway
+  `KEYCLOAK_JWKS_URI` points to `http://keycloak:8080/...` inside Docker, and
+  the user has the current app role.
+- Keycloak callback stays on `Đang hoàn tất đăng nhập ...`: rebuild/restart the
+  Vite app so the callback fix is loaded, then check the rendered error message.
+  The token exchange has a 15 second timeout; if it reports redirect/origin
+  issues, verify the Keycloak client has redirect URIs and web origins for the
+  app port. Existing Keycloak volumes do not re-import realm file changes; use
+  `docker compose down -v` only when you intentionally want to reset local
+  Keycloak/data volumes.
+- Keycloak login only asks for the old account's password: the browser still has
+  a Keycloak SSO session. The login flow now clears it through the logout
+  endpoint first. If Keycloak shows `Invalid redirect uri` during that hop,
+  update client `food-delivery-web` so Valid post logout redirect URIs include
+  `http://localhost:3000/login*`, `:3001/login*`, `:3002/login*`, and
+  `:3003/login*`, or reset volumes to re-import the updated realm file.
 - Frontend CORS error: the app origin must be in gateway `CORS_ORIGINS`.
   Compose allows `http://localhost:3000`, `:3001`, `:3002`, and `:3003`.
 - Host-run service binds the wrong port: an ambient shell `PORT` can override
   `.env`. Unset it or set the intended port explicitly.
 - Host-run Prisma loads the wrong models: regenerate the target service client
   immediately before running that service. Prefer Docker for the full backend.
-  Root `pnpm build` and `pnpm lint` are intentionally serialized so restaurant
-  and order Prisma generation do not clobber each other during local checks.
+  Root `pnpm build` and `pnpm lint` are intentionally serialized so Prisma
+  generation does not clobber another service during local checks.

@@ -4,8 +4,10 @@
 # Brings up the stateful backing services every microservice depends on:
 #   - restaurant-db   PostgreSQL  -> Restaurant / Menu / MenuItem
 #   - order-db        PostgreSQL  -> Order / OrderItem
+#   - chat-db         PostgreSQL  -> Conversation / ChatMessage
+#   - user-profile-db PostgreSQL  -> UserProfile / UserOrderSnapshot
 #   - cart-redis      Redis       -> in-memory cart (giỏ hàng)
-#   - message-broker  RabbitMQ    -> async event backbone (CartCheckout, PaymentCompleted...)
+#   - message-broker  RabbitMQ    -> async event backbone (checkout/payment/chat/profile...)
 #
 # NETWORKING: all services join the `food-delivery-net` bridge network. Docker's
 # embedded DNS resolves each SERVICE NAME (e.g. `restaurant-db`) to that
@@ -65,6 +67,52 @@ services:
       retries: 5
 
   # ---------------------------------------------------------------------------
+  # chat-db — PostgreSQL for the Chat bounded context
+  # ---------------------------------------------------------------------------
+  chat-db:
+    image: postgres:15-alpine
+    container_name: chat-db-container
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: food_delivery_user
+      POSTGRES_PASSWORD: SecurePassword123
+      POSTGRES_DB: chat_db
+    ports:
+      - "5632:5432" # host:container — separate host port for chat-service
+    volumes:
+      - chat_data:/var/lib/postgresql/data
+    networks:
+      - food-delivery-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U food_delivery_user -d chat_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ---------------------------------------------------------------------------
+  # user-profile-db — PostgreSQL for user profiles and compact order snapshots
+  # ---------------------------------------------------------------------------
+  user-profile-db:
+    image: postgres:15-alpine
+    container_name: user-profile-db-container
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: food_delivery_user
+      POSTGRES_PASSWORD: SecurePassword123
+      POSTGRES_DB: user_profile_db
+    ports:
+      - "5732:5432" # host:container — separate host port for user-profile-service
+    volumes:
+      - user_profile_data:/var/lib/postgresql/data
+    networks:
+      - food-delivery-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U food_delivery_user -d user_profile_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ---------------------------------------------------------------------------
   # cart-redis — Redis for the temporary cart (giỏ hàng)
   # ---------------------------------------------------------------------------
   cart-redis:
@@ -106,12 +154,33 @@ services:
       timeout: 5s
       retries: 5
 
+  # ---------------------------------------------------------------------------
+  # keycloak — local identity provider for browser OIDC login/register
+  # ---------------------------------------------------------------------------
+  keycloak:
+    image: quay.io/keycloak/keycloak:25.0.6
+    container_name: keycloak-container
+    restart: unless-stopped
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin
+      KC_HTTP_ENABLED: "true"
+      KC_HOSTNAME_STRICT: "false"
+    ports:
+      - "8080:8080"
+    volumes:
+      - keycloak_data:/opt/keycloak/data
+      - ./config/keycloak/food-delivery-realm.json:/opt/keycloak/data/import/food-delivery-realm.json:ro
+    networks:
+      - food-delivery-net
+
   # ===========================================================================
   # APPLICATION SERVICES (dockerization phase)
   # ---------------------------------------------------------------------------
   # All app env uses Docker-mode hostnames (service names on food-delivery-net),
   # NEVER localhost. Browser traffic enters ONLY through api-gateway (:5000);
-  # the 5001/5002/5003/5004 host port maps are for local debugging convenience.
+  # the 5001-5006 host port maps are for local debugging convenience.
   # ===========================================================================
 
   # ---------------------------------------------------------------------------
@@ -187,6 +256,9 @@ services:
       RABBITMQ_URL: amqp://guest:guest@message-broker:5672
       RABBITMQ_CART_CHECKOUT_QUEUE: cart_checkout_queue
       RABBITMQ_PAYMENT_COMPLETED_QUEUE: payment_completed_queue
+      RABBITMQ_CHAT_LIFECYCLE_QUEUE: chat_lifecycle_queue
+      RABBITMQ_USER_PROFILE_QUEUE: user_profile_queue
+      RABBITMQ_PUBLISH_TIMEOUT_MS: 5000
       RABBITMQ_PREFETCH: 1
       PAYMENT_SERVICE_URL: http://payment-service:5004
       PAYMENT_INTERNAL_API_KEY: dev-only-payment-internal-key-2026
@@ -234,6 +306,58 @@ services:
       - food-delivery-net
 
   # ---------------------------------------------------------------------------
+  # chat-service — Order-scoped chat between shipper/customer and shipper/restaurant
+  # ---------------------------------------------------------------------------
+  chat-service:
+    build:
+      context: .
+      dockerfile: apps/chat-service/Dockerfile
+    image: food-delivery/chat-service
+    container_name: chat-service-container
+    restart: unless-stopped
+    environment:
+      PORT: 5005
+      DATABASE_URL: postgresql://food_delivery_user:SecurePassword123@chat-db:5432/chat_db?schema=public
+      RABBITMQ_URL: amqp://guest:guest@message-broker:5672
+      RABBITMQ_CHAT_LIFECYCLE_QUEUE: chat_lifecycle_queue
+      RABBITMQ_PREFETCH: 1
+    ports:
+      - "5005:5005"
+    depends_on:
+      chat-db:
+        condition: service_healthy
+      message-broker:
+        condition: service_healthy
+    networks:
+      - food-delivery-net
+
+  # ---------------------------------------------------------------------------
+  # user-profile-service — Keycloak-backed profiles + order history read model
+  # ---------------------------------------------------------------------------
+  user-profile-service:
+    build:
+      context: .
+      dockerfile: apps/user-profile-service/Dockerfile
+    image: food-delivery/user-profile-service
+    container_name: user-profile-service-container
+    restart: unless-stopped
+    environment:
+      PORT: 5006
+      DATABASE_URL: postgresql://food_delivery_user:SecurePassword123@user-profile-db:5432/user_profile_db?schema=public
+      RABBITMQ_URL: amqp://guest:guest@message-broker:5672
+      RABBITMQ_USER_PROFILE_QUEUE: user_profile_queue
+      RABBITMQ_PREFETCH: 1
+    ports:
+      - "5006:5006"
+    depends_on:
+      user-profile-db:
+        condition: service_healthy
+      message-broker:
+        condition: service_healthy
+    networks:
+      - food-delivery-net
+
+  # ---------------------------------------------------------------------------
   # api-gateway — the single browser-facing edge (CORS + JWT verify + proxy)
   # ---------------------------------------------------------------------------
   api-gateway:
@@ -248,10 +372,15 @@ services:
       CORS_ORIGINS: http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003
       JWT_SECRET: dev-only-secret-change-me-2026
       JWT_EXPIRES_IN: 1d
+      KEYCLOAK_ISSUER: http://localhost:8080/realms/food-delivery
+      KEYCLOAK_JWKS_URI: http://keycloak:8080/realms/food-delivery/protocol/openid-connect/certs
+      KEYCLOAK_CLIENT_ID: food-delivery-web
       RESTAURANT_SERVICE_URL: http://restaurant-service:5001
       CART_SERVICE_URL: http://cart-service:5002
       ORDER_SERVICE_URL: http://order-service:5003
       PAYMENT_SERVICE_URL: http://payment-service:5004
+      CHAT_SERVICE_URL: http://chat-service:5005
+      USER_PROFILE_SERVICE_URL: http://user-profile-service:5006
       PROXY_TIMEOUT_MS: 30000
     ports:
       - "5000:5000"
@@ -264,6 +393,12 @@ services:
         condition: service_healthy
       payment-service:
         condition: service_healthy
+      chat-service:
+        condition: service_healthy
+      user-profile-service:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
     networks:
       - food-delivery-net
 
@@ -282,5 +417,8 @@ networks:
 volumes:
   restaurant_data:
   order_data:
+  chat_data:
+  user_profile_data:
   redis_data:
   rabbitmq_data:
+  keycloak_data:
