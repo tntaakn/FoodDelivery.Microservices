@@ -15,6 +15,7 @@ import {
   type RestaurantListItem,
   type UserProfileView,
 } from '@/lib/types';
+import { shouldRefreshAccessToken } from '@/lib/keycloak';
 import { apiError, type ApiRuntime } from './context';
 
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
@@ -43,6 +44,8 @@ function serviceFor(path: string): string {
  * layer until a restaurant review backend is introduced.
  */
 export class RealClient {
+  private refreshPromise: Promise<ReturnType<ApiRuntime['getAuth']>> | null = null;
+
   constructor(private readonly rt: ApiRuntime) {}
 
   private async request<T>({ method, path, body, auth }: RequestOptions): Promise<T> {
@@ -52,7 +55,7 @@ export class RealClient {
     let authDetail = 'public';
 
     if (auth) {
-      const user = this.rt.getAuth();
+      const user = await this.getAuthForRequest();
       if (!user) throw apiError(401, 'Unauthorized', 'Cần đăng nhập.');
       if (user.accessToken) {
         headers.Authorization = `Bearer ${user.accessToken}`;
@@ -64,13 +67,15 @@ export class RealClient {
 
     const started = performance.now();
     let res: Response;
-    try {
-      this.rt.pulse('gateway');
-      res = await fetch(url, {
+    const send = () =>
+      fetch(url, {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
       });
+    try {
+      this.rt.pulse('gateway');
+      res = await send();
     } catch (e) {
       const durationMs = Math.round(performance.now() - started);
       this.rt.setServiceStatus('gateway', 'down');
@@ -86,6 +91,33 @@ export class RealClient {
         detail: `Không kết nối được gateway (${(e as Error).message}). Đã bật service chưa?`,
       });
       throw apiError(0, 'Network Error', `Không kết nối được api-gateway tại ${base}. Hãy chắc chắn gateway đang chạy và CORS cho phép origin này.`);
+    }
+
+    if (auth && res.status === 401 && this.rt.getAuth()?.refreshToken) {
+      const refreshed = await this.refreshAuth();
+      if (refreshed?.accessToken) {
+        headers.Authorization = `Bearer ${refreshed.accessToken}`;
+        authDetail = 'Authorization: Bearer <refreshed Keycloak JWT>';
+        try {
+          this.rt.pulse('gateway');
+          res = await send();
+        } catch (e) {
+          const durationMs = Math.round(performance.now() - started);
+          this.rt.setServiceStatus('gateway', 'down');
+          this.rt.log({
+            kind: 'http',
+            source: 'web',
+            target: 'gateway',
+            method,
+            path,
+            label: `${method} ${path}`,
+            ok: false,
+            durationMs,
+            detail: `Không kết nối được gateway (${(e as Error).message}). Đã bật service chưa?`,
+          });
+          throw apiError(0, 'Network Error', `Không kết nối được api-gateway tại ${base}. Hãy chắc chắn gateway đang chạy và CORS cho phép origin này.`);
+        }
+      }
     }
 
     const durationMs = Math.round(performance.now() - started);
@@ -132,6 +164,24 @@ export class RealClient {
     }
 
     return parsed as T;
+  }
+
+  private async getAuthForRequest(): Promise<ReturnType<ApiRuntime['getAuth']>> {
+    const user = this.rt.getAuth();
+    if (!user) return null;
+    if (user.refreshToken && shouldRefreshAccessToken(user)) {
+      return this.refreshAuth();
+    }
+    return user;
+  }
+
+  private async refreshAuth(): Promise<ReturnType<ApiRuntime['getAuth']>> {
+    if (!this.refreshPromise) {
+      this.refreshPromise = this.rt.refreshAuth().finally(() => {
+        this.refreshPromise = null;
+      });
+    }
+    return this.refreshPromise;
   }
 
   /* restaurant-service */

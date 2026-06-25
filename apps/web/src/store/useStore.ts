@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { DEFAULT_GATEWAY_URL, LS_KEYS } from '@/lib/constants';
 import { nextSeq } from '@/lib/ids';
+import { refreshKeycloakAuth } from '@/lib/keycloak';
 import type { AuthUser, CartView } from '@/lib/types';
 import { ApiClient } from '@/services/apiClient';
 import type { ApiRuntime } from '@/services/context';
@@ -42,6 +43,7 @@ interface StoreState {
   setGatewayUrl: (url: string) => void;
   login: (user: AuthUser) => void;
   logout: () => void;
+  refreshAuth: () => Promise<AuthUser | null>;
   setSelectedRestaurant: (id: string | null) => void;
   clearActivity: () => void;
   toast: (kind: ToastKind, message: string) => void;
@@ -58,6 +60,7 @@ export const useStore = create<StoreState>()(
       const rt: ApiRuntime = {
         getGatewayUrl: () => get().gatewayUrl,
         getAuth: () => get().auth,
+        refreshAuth: () => get().refreshAuth(),
         log: (input: ActivityInput) =>
           set((s) => ({ activity: [makeEntry(input), ...s.activity].slice(0, ACTIVITY_CAP) })),
         pulse: (id: string) => set((s) => ({ pulses: { ...s.pulses, [id]: Date.now() } })),
@@ -81,6 +84,18 @@ export const useStore = create<StoreState>()(
 
         login: (auth) => set({ auth }),
         logout: () => set({ auth: null, cart: null }),
+        refreshAuth: async () => {
+          const auth = get().auth;
+          if (!auth?.refreshToken) return null;
+          try {
+            const refreshed = await refreshKeycloakAuth(auth);
+            set({ auth: refreshed });
+            return refreshed;
+          } catch {
+            set({ auth: null, cart: null });
+            return null;
+          }
+        },
 
         setSelectedRestaurant: (selectedRestaurantId) => set({ selectedRestaurantId }),
 
@@ -142,8 +157,11 @@ function hasPersistableKeycloakSession(auth: unknown): auth is AuthUser {
     return false;
   }
   const accessToken = (auth as { accessToken?: unknown }).accessToken;
+  const refreshToken = (auth as { refreshToken?: unknown }).refreshToken;
   return (
     typeof accessToken === 'string' &&
-    accessToken.length > 0
+    accessToken.length > 0 &&
+    typeof refreshToken === 'string' &&
+    refreshToken.length > 0
   );
 }

@@ -1,6 +1,6 @@
 # CONTEXT - FoodDelivery.Microservices
 
-Last updated: 2026-06-24
+Last updated: 2026-06-25
 
 This is the single source of truth for project context. The old `NOTE.md` and
 `description.md` files were merged here and removed. Do not recreate separate
@@ -129,10 +129,12 @@ In Settings:
 1. Keep Gateway URL as `http://localhost:5000`.
 
 Real login/register uses Keycloak Authorization Code + PKCE. The frontend keeps
-the Keycloak access token in the local persisted session and sends it to the
-gateway. After callback success it best-effort calls `GET /api/v1/users/me`
-through the gateway so `user-profile-service` can upsert the app profile from
-the current Keycloak claims. The gateway CORS allow-list includes
+the Keycloak access token and refresh token in the local persisted session and
+sends the access token to the gateway. After callback success it best-effort
+calls `GET /api/v1/users/me` through the gateway so `user-profile-service` can
+upsert the app profile from the current Keycloak claims. Protected API calls
+automatically refresh the access token before it expires. The gateway CORS
+allow-list includes
 `http://localhost:3000`, `:3001`, `:3002`, and `:3003`.
 
 2026-06-24 Keycloak callback fix:
@@ -203,14 +205,28 @@ never reaches RabbitMQ/order-service. The current session used:
 pnpm exec prisma migrate deploy && node prisma/seed.js && node dist/main.js
 ```
 
-The seed is idempotent through fixed IDs and currently creates four restaurants
-with menus/items: `Pho 1979`, `Bun Cha Ha Noi`, `Com Tam Sai Gon`, and
-`Pizza Forno`.
+The seed is idempotent through fixed UUIDs and currently creates four
+restaurants with menus/items: `Pho 1979`, `Bun Cha Ha Noi`, `Com Tam Sai Gon`,
+and `Pizza Forno`. All restaurant, menu, and menu item IDs are real UUIDs
+because `cart-service` validates `restaurantId` and `menuItemId` with
+`@IsUUID()` before adding items to cart.
 
-2026-06-24 live local DB refresh: `node prisma/seed.js` was re-run inside
-`restaurant-service-container`. The four committed seed restaurants/items are
-active and available through the gateway. The local restaurant DB also had one
-pre-existing live-created restaurant (`Pho Demo Live`); it was preserved.
+2026-06-25 live local DB refresh:
+
+- `apps/restaurant-service/prisma/seed.js` was updated from legacy
+  `seed-restaurant-*` IDs to fixed UUIDs.
+- The seed deletes the old committed legacy seed restaurants before upserting
+  the UUID seed data; this prevents the customer app from listing restaurants
+  that cannot pass cart validation.
+- The local restaurant DB was refreshed through host `DATABASE_URL`, then
+  `docker compose up -d --build restaurant-service` rebuilt/recreated the
+  service so future entrypoint seed runs use the UUID script.
+- The four committed seed restaurants/items are active and available through
+  the gateway. The local restaurant DB also had one pre-existing live-created
+  restaurant (`Pho Demo Live`); it was preserved.
+- Redis cart cache had no existing user carts before the refresh. A smoke-test
+  cart/order/profile created with `seed-test-customer` was removed after
+  verification.
 
 Run manually on the host only when `DATABASE_URL` points at the restaurant DB:
 
@@ -222,7 +238,7 @@ Check seeded data through the gateway:
 
 ```bash
 curl http://localhost:5000/api/v1/restaurants
-curl http://localhost:5000/api/v1/restaurants/seed-restaurant-pho-1979/menus
+curl http://localhost:5000/api/v1/restaurants/d1beac85-5329-47db-9029-ced5cb32d868/menus
 ```
 
 ## Connection Rules
@@ -505,8 +521,8 @@ files.
     screen, so role-specific apps can switch from customer/admin to
     restaurant/shipper accounts.
   - `/auth/callback` exchanges the code for tokens, extracts roles, verifies
-    that the token has the current app's role, then stores the access token in
-    Zustand for gateway calls.
+    that the token has the current app's role, then stores the access token,
+    refresh token, and access-token expiry in Zustand for gateway calls.
   - The callback page is guarded as a one-shot effect because React StrictMode in
     dev can run `useEffect` twice; without the guard the first pass consumes the
     PKCE session and the second pass reports an invalid/expired state.
@@ -518,6 +534,13 @@ files.
   - The old sample-account bypass button was removed. Protected frontend calls
     require a Keycloak access token; persisted legacy demo sessions are discarded
     on app load.
+  - Protected API calls automatically refresh Keycloak access tokens when the
+    stored expiry is within 30 seconds. If a gateway request still returns 401,
+    the real client refreshes once and retries the request. Concurrent protected
+    requests share one refresh promise to avoid reusing a rotating refresh token.
+    If refresh fails, the local auth/cart state is cleared and the user must log
+    in again. Persisted sessions without a refresh token are discarded on app
+    load.
 - `system` runs on port 3000. It keeps login, only permits the `admin` role, and
   routes to `/system` by default. It has two main screens:
   - Admin Dashboard (`/admin`) for managing demo users, restaurants, and shippers.
@@ -593,9 +616,9 @@ when changing seeded realm users/roles/clients locally.
 
 ## Known Gaps
 
-- Keycloak local OIDC and user-profile-service are present, but there is still
-  no refresh-token handling in the frontend, production identity-provider
-  hardening, or user-to-restaurant/shipper resource ownership model.
+- Keycloak local OIDC and user-profile-service are present, but production
+  identity-provider hardening and user-to-restaurant/shipper resource ownership
+  are still missing.
 - Backend authorization is still coarse: JWT roles gate the new board/assignment
   routes, but there is no persisted restaurant ownership or shipper roster.
 - Reviews remain simulated in the frontend apps.
@@ -652,6 +675,30 @@ and direct order-service calls with trusted `x-user-*` headers:
   status `DELIVERING`; the DB row had both handoff timestamps.
 - Temporary order/chat/profile read-model test rows were removed afterwards.
 
+2026-06-25 seed/auth-refresh verification performed:
+
+```bash
+pnpm --filter @food-delivery/restaurant-service lint
+pnpm --filter @food-delivery/web lint
+DATABASE_URL='postgresql://food_delivery_user:SecurePassword123@localhost:5431/restaurant_db?schema=public' pnpm --filter @food-delivery/restaurant-service db:seed
+docker compose up -d --build restaurant-service
+curl http://localhost:5001/health
+curl http://localhost:5000/api/v1/restaurants/d1beac85-5329-47db-9029-ced5cb32d868/menus
+```
+
+Live smoke checks:
+
+- `restaurant_db` had `0` restaurants with IDs matching `seed-restaurant-%`
+  after refresh.
+- Direct `POST http://localhost:5002/api/v1/cart/items` with
+  `restaurantId=d1beac85-5329-47db-9029-ced5cb32d868` and
+  `menuItemId=d2e1b988-0b57-4b6b-a968-d800b8988ab0` returned 200.
+- Direct COD checkout for `seed-test-customer` created an order with status
+  `COOKING` and restaurant UUID
+  `d1beac85-5329-47db-9029-ced5cb32d868`; the smoke-test order, profile
+  snapshot/profile, processed-event rows created during the check, and cart were
+  removed afterwards.
+
 When checking individual Prisma-backed services on the host, run restaurant,
 order, chat, and user-profile service lint/build commands sequentially. Running
 their `prisma generate` steps in parallel can clobber the shared host
@@ -679,6 +726,10 @@ Expected health endpoints:
   the token issuer is `http://localhost:8080/realms/food-delivery`, gateway
   `KEYCLOAK_JWKS_URI` points to `http://keycloak:8080/...` inside Docker, and
   the user has the current app role.
+- Protected requests after the 2026-06-25 refresh-token change may require one
+  new login if the browser still has an older persisted session without a
+  refresh token. New Keycloak sessions store the refresh token and auto-refresh
+  expired access tokens.
 - Keycloak callback stays on `Đang hoàn tất đăng nhập ...`: rebuild/restart the
   Vite app so the callback fix is loaded, then check the rendered error message.
   The token exchange has a 15 second timeout; if it reports redirect/origin

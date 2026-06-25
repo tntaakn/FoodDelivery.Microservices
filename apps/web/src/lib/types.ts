@@ -184,6 +184,8 @@ export interface AuthUser {
   email?: string;
   roles: Role[];
   accessToken?: string;
+  refreshToken?: string;
+  accessTokenExpiresAt?: number;
 }
 
 export interface UserOrderStatsView {

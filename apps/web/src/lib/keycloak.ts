@@ -9,6 +9,7 @@ import type { AuthUser, Role } from './types';
 const OIDC_SESSION_KEY = 'foodflow.oidc.pkce.v1';
 const OIDC_CONTINUE_PARAM = 'kc_continue';
 const TOKEN_EXCHANGE_TIMEOUT_MS = 15000;
+const ACCESS_TOKEN_REFRESH_SKEW_MS = 30000;
 const ROLE_SET = new Set<string>(ROLES);
 
 type AuthMode = 'login' | 'register';
@@ -23,6 +24,8 @@ interface OidcSession {
 interface TokenResponse {
   access_token: string;
   id_token?: string;
+  refresh_token?: string;
+  expires_in?: number;
 }
 
 interface AuthResult {
@@ -102,24 +105,30 @@ export async function completeKeycloakAuth(search: string): Promise<AuthResult> 
   }
 
   const token = await exchangeCode(code, session.codeVerifier);
-  const claims = decodeJwt(token.access_token) ?? decodeJwt(token.id_token);
-  const sub = claims
-    ? firstString(claims.sub, claims.preferred_username, claims.email, claims.sid)
-    : null;
-  if (!claims || !sub) {
-    throw new Error('Keycloak token is missing user identity.');
-  }
-
-  const username = firstString(claims.preferred_username, claims.email, sub);
-  const user: AuthUser = {
-    sub,
-    name: firstString(claims.name, username) ?? 'Keycloak user',
-    email: typeof claims.email === 'string' ? claims.email : undefined,
-    roles: extractRoles(claims),
-    accessToken: token.access_token,
-  };
+  const user = authUserFromToken(token);
 
   return { user, expectedRole: session.appRole, returnPath: session.returnPath };
+}
+
+export function shouldRefreshAccessToken(user: AuthUser): boolean {
+  const expiresAt =
+    typeof user.accessTokenExpiresAt === 'number'
+      ? user.accessTokenExpiresAt
+      : accessTokenExpiresAt(undefined, decodeJwt(user.accessToken));
+  return typeof expiresAt === 'number' && expiresAt <= Date.now() + ACCESS_TOKEN_REFRESH_SKEW_MS;
+}
+
+export async function refreshKeycloakAuth(user: AuthUser): Promise<AuthUser> {
+  if (!user.refreshToken) {
+    throw new Error('Phiên hiện tại không có Keycloak refresh token. Hãy đăng nhập lại.');
+  }
+
+  const body = new URLSearchParams({
+    grant_type: 'refresh_token',
+    client_id: KEYCLOAK_CLIENT_ID,
+    refresh_token: user.refreshToken,
+  });
+  return authUserFromToken(await requestToken(body), user);
 }
 
 function issuerUrl(): string {
@@ -138,7 +147,10 @@ async function exchangeCode(code: string, codeVerifier: string): Promise<TokenRe
     code,
     code_verifier: codeVerifier,
   });
+  return requestToken(body);
+}
 
+async function requestToken(body: URLSearchParams): Promise<TokenResponse> {
   const controller = new AbortController();
   const timeoutId = window.setTimeout(() => controller.abort(), TOKEN_EXCHANGE_TIMEOUT_MS);
   let response: Response;
@@ -163,6 +175,36 @@ async function exchangeCode(code: string, codeVerifier: string): Promise<TokenRe
     throw new Error(parseTokenError(text) ?? `Keycloak token endpoint returned ${response.status}.`);
   }
   return (await response.json()) as TokenResponse;
+}
+
+function authUserFromToken(token: TokenResponse, previous?: AuthUser): AuthUser {
+  const claims = decodeJwt(token.access_token) ?? decodeJwt(token.id_token);
+  const sub = claims
+    ? firstString(claims.sub, claims.preferred_username, claims.email, claims.sid)
+    : null;
+  if (!claims || !sub) {
+    throw new Error('Keycloak token is missing user identity.');
+  }
+
+  const username = firstString(claims.preferred_username, claims.email, sub);
+  return {
+    sub,
+    name: firstString(claims.name, username, previous?.name) ?? 'Keycloak user',
+    email: firstString(claims.email, previous?.email) ?? undefined,
+    roles: extractRoles(claims),
+    accessToken: token.access_token,
+    refreshToken: token.refresh_token ?? previous?.refreshToken,
+    accessTokenExpiresAt: accessTokenExpiresAt(token, claims),
+  };
+}
+
+function accessTokenExpiresAt(
+  token: Pick<TokenResponse, 'expires_in'> | undefined,
+  claims: Record<string, unknown> | null,
+): number | undefined {
+  if (typeof claims?.exp === 'number') return claims.exp * 1000;
+  if (typeof token?.expires_in === 'number') return Date.now() + token.expires_in * 1000;
+  return undefined;
 }
 
 function parseTokenError(text: string): string | null {

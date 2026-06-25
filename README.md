@@ -180,7 +180,9 @@ In any frontend app, open Settings and use:
 Login/register uses Keycloak Authorization Code + PKCE. Registration is exposed
 from the customer app; restaurant, shipper, and admin use the seeded accounts
 above. After login/register, the frontend best-effort syncs the current
-Keycloak identity to `user-profile-service` through the gateway.
+Keycloak identity to `user-profile-service` through the gateway. Protected API
+calls automatically refresh expired Keycloak access tokens with the stored
+refresh token, then retry once if a gateway request still returns 401.
 Login buttons clear any previous local Keycloak SSO session before showing the
 credential screen, so role-specific apps can switch accounts cleanly.
 
@@ -193,7 +195,9 @@ on the login completion spinner. Detailed troubleshooting lives in
 
 `restaurant-service` runs an idempotent Prisma seed on startup. It creates four
 active restaurants with available menu items for checkout: `Pho 1979`,
-`Bun Cha Ha Noi`, `Com Tam Sai Gon`, and `Pizza Forno`.
+`Bun Cha Ha Noi`, `Com Tam Sai Gon`, and `Pizza Forno`. Seed restaurant, menu,
+and menu item IDs are fixed UUIDs so cart validation and checkout work from a
+fresh or refreshed database.
 
 ## Order Lifecycle
 
@@ -248,8 +252,7 @@ PLAN.md                 Roadmap, progress, and known gaps
 ## Current Limitations
 
 - User profiles are persisted and synced from Keycloak/login plus order events,
-  but refresh-token handling and persisted restaurant/shipper ownership are not
-  implemented yet.
+  but persisted restaurant/shipper ownership is not implemented yet.
 - Backend authorization is still coarse for cross-role board and status routes.
 - Reviews remain simulated in the frontend apps.
 - Chat is persisted and lifecycle-managed, but realtime transport is still HTTP
