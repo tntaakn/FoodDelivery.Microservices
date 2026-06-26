@@ -57,18 +57,20 @@ one staged run + one breakpoint run; `PAYMENT_FAKE_MODE` off by default.
 
 ## Execution plan (phased)
 
-### Phase 0 — Bottleneck fixes as knobs
+### Phase 0 — Bottleneck fixes as knobs — ✅ DONE (2026-06-26)
 
-Turn every high-impact bottleneck into a tunable env knob (new sensible default,
-flippable back) and fix the one genuine defect. Verify: services build and a
-1-VU smoke run still completes the full flow.
+Turned every high-impact bottleneck into a tunable env knob (new sensible default,
+flippable back) and fixed the one genuine defect. Implemented via the
+`${KNOB:-tuned}` interpolation pattern in `docker-compose.yml`, so the default is
+the tuned value and a knob flips to its naive value through a shell env var
+WITHOUT editing tracked files (e.g. `RABBITMQ_PREFETCH=1 docker compose up -d`).
 
 | Point | Where | Today | Change | Knob |
 | --- | --- | --- | --- | --- |
 | Async drain throttle | order/chat/user-profile consumers | `RABBITMQ_PREFETCH=1` | raise default (e.g. 16) | `RABBITMQ_PREFETCH` |
 | Event publish latency | restaurant + order outbox relay | `OUTBOX_POLL_INTERVAL_MS=2000` | lower default (e.g. 500) | `OUTBOX_POLL_INTERVAL_MS` |
 | DB pool exhaustion | all Prisma services | no `connection_limit` | set explicit default | `DB_CONNECTION_LIMIT` (-> DATABASE_URL) |
-| Horizontal scaling | order/restaurant services | 1 replica | scalable via compose | `docker compose up --scale` |
+| Horizontal scaling | order/restaurant services | 1 replica | **deferred to Phase 4** (not a default-tuned knob) | `docker-compose.scale.yml` override |
 | Unbounded read (defect) | `GET /orders` | `findMany` no limit | add `?limit=&cursor=`, default 20 | `ORDERS_PAGE_DEFAULT` / `ORDERS_PAGE_MAX` |
 
 Left as-is (measured, not auto-fixed): the cart add-item synchronous price hop to
@@ -76,11 +78,52 @@ restaurant-service (it enforces server-authoritative price — caching it would
 change correctness, so it stays a measured hop), and `apply-menu-item-update`'s
 all-carts loop (not on the customer hot path).
 
-Also in Phase 0: add `PAYMENT_FAKE_MODE` (off by default) + a test-only complete
+Also in Phase 0: added `PAYMENT_FAKE_MODE` (off by default) + a test-only complete
 endpoint to payment-service (`docs/adr/0002`).
 
-Note: adding pagination to `GET /orders` is a response-behaviour change — verify
-the customer frontend still renders its order list against the default limit.
+Horizontal scaling was **deferred to Phase 4**: making order/restaurant `--scale`-able
+requires dropping their `container_name` + fixed host ports (5001/5003), which breaks
+the documented `curl localhost:5003` and `docker exec …-container` debugging. It is
+also not a default-tuned knob (1 replica is the correct baseline). It will be a
+separate `docker-compose.scale.yml` override used only during the scaling experiment.
+
+Pagination on `GET /orders` kept the **response shape unchanged** (bare
+`OrderSummaryView[]`, newest-first) precisely so the customer app is not broken:
+`OrdersPage` renders the array as-is and `CartPage`'s post-checkout poll-by-`cartId`
+still finds the new order (it is always within the first page). `?limit=`/`?cursor=`
+were added on top for the load test; `take` is the actual defect fix (bounds the read).
+
+**What shipped (files):**
+
+- `docker-compose.yml` — `RABBITMQ_PREFETCH=${…:-16}` (cart/order/chat/user-profile),
+  `OUTBOX_POLL_INTERVAL_MS=${…:-500}` (restaurant/order),
+  `&connection_limit=${DB_CONNECTION_LIMIT:-20}` on the 4 Prisma `DATABASE_URL`s,
+  `ORDERS_PAGE_DEFAULT=${…:-20}` / `ORDERS_PAGE_MAX=${…:-100}` (order),
+  `PAYMENT_FAKE_MODE=${…:-false}` (payment).
+- `apps/order-service/src/features/orders/get-orders/{controller,query,handler}.ts`
+  — `?limit=&cursor=`, clamp to `[1, ORDERS_PAGE_MAX]`, keyset order `createdAt desc, id desc`.
+- `apps/payment-service/src/features/payments/fake-complete/*` + `payments.module.ts`
+  — `POST /api/v1/payments/fake-complete` (404 when `PAYMENT_FAKE_MODE` off; publishes
+  `PaymentCompletedEvent` when on).
+
+**Verification (2026-06-26):** `pnpm --filter @food-delivery/{order,payment}-service lint`
+clean. Non-destructive runtime smoke through the gateway with a self-signed HS256
+dev token (ADR 0001), test rows cleaned up afterwards:
+
+```bash
+# dev token (one per VU): HS256 over {sub, roles:['customer']} with JWT_SECRET.
+# Smoke used a throwaway node signer; the real one lands in loadtest/lib/auth.js (Phase 3).
+TOKEN=$(node mint-token.js lt-cust-90001)
+curl "$GW/api/v1/orders?limit=5" -H "authorization: Bearer $TOKEN"   # 200 []
+# COD: add item -> checkout -> poll /orders                          => COOKING (<1s lag)
+# fake-complete gated OFF                                            => 404 (fail-closed)
+PAYMENT_FAKE_MODE=true docker compose up -d payment-service          # flip ON
+# VNPAY: checkout -> PENDING -> POST /payments/fake-complete         => order PENDING->COOKING
+docker compose up -d payment-service                                 # restore OFF (safe default)
+```
+
+Result: all four queues drained, async lag sub-second with the tuned knobs. The
+running stack now reflects the Phase 0 tuned defaults on every service.
 
 ### Phase 1 — Observability stack
 

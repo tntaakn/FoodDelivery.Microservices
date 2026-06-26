@@ -41,7 +41,11 @@ export class GetOrdersHandler implements IQueryHandler<GetOrdersQuery, OrderSumm
         createdAt: true,
         _count: { select: { items: true } },
       },
-      orderBy: { createdAt: 'desc' },
+      // Stable keyset order (`id` breaks `createdAt` ties) so cursor paging is
+      // deterministic. `take` bounds the read — the fix for the unbounded findMany.
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: query.limit,
+      ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
     });
 
     return rows.map((row) => ({
