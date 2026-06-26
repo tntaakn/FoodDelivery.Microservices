@@ -1,6 +1,6 @@
 # CONTEXT - FoodDelivery.Microservices
 
-Last updated: 2026-06-25
+Last updated: 2026-06-26
 
 This is the single source of truth for project context. The old `NOTE.md` and
 `description.md` files were merged here and removed. Do not recreate separate
@@ -462,6 +462,13 @@ builds.
   guards every menu write (create-menu, create-item, update-price,
   update-availability). This fixes the "restaurant clicks confirm → 403" bug,
   which was caused by the operator viewing another restaurant's orders.
+- **Role-scoped chat visibility and access.** `chat-service` now gates
+  conversation list/read/send by BOTH participant identity and conversation kind:
+  customers can only use `SHIPPER_CUSTOMER`; restaurants can only use
+  `SHIPPER_RESTAURANT` for their trusted `x-restaurant-id`; the assigned shipper
+  can use both; admin keeps override access. `ChatPage` mirrors the same role
+  split in the UI, so customer/restaurant message pages no longer show the
+  other side's thread.
 - **VNPay completes on return (deploy + localhost).** `vnpay-return.controller.ts`
   now verifies the signature and runs the same `HandleVnpayIpnCommand` (publish
   `payment.completed`, idempotent) before redirecting with `paymentStatus`. The
@@ -681,9 +688,12 @@ attributes stay valid across resets.
   threads are created only by order lifecycle events.
 - The service trusts only gateway-injected `x-user-id` and `x-user-roles` for
   identity. Clients never provide `senderId`.
-- Customer and shipper access is participant-id scoped. Restaurant access is
-  role-gated and filtered by `restaurantId` on list routes because the project
-  still lacks a persisted user-to-restaurant ownership model.
+- Access is role-specific and kind-scoped. Customers can list/read/send only the
+  `SHIPPER_CUSTOMER` conversation where `customerId` matches the trusted
+  `x-user-id`. Restaurants can list/read/send only the `SHIPPER_RESTAURANT`
+  conversation for their trusted `x-restaurant-id`. The assigned shipper can
+  access both conversations for the order. Admin keeps override access for
+  operational inspection.
 - Delivery/order authorization is intentionally coarse for now: chat-service
   does not call order-service to verify that a conversation's `orderId` belongs
   to those participants. This mirrors the current cross-role board constraints
@@ -809,9 +819,11 @@ attributes stay valid across resets.
   conversations are opened automatically when a shipper claims an order and
   closed automatically when the order is completed or cancelled. Customer order
   detail can open the existing shipper/customer chat once an order has an
-  assigned shipper. Shipper active deliveries can open both existing chats.
-  Restaurant incoming orders can open the existing shipper/restaurant chat once
-  a shipper is assigned.
+  assigned shipper, and the customer messages page lists only that
+  shipper/customer thread. Restaurant incoming orders can open the existing
+  shipper/restaurant chat once a shipper is assigned, and the restaurant messages
+  page lists only that restaurant/shipper thread. Shipper active deliveries and
+  the shipper messages page can open both existing chats.
 - Real WebSocket/SSE is still planned; current chat refresh is polling.
 - The system app visualizes HTTP hops and event flow, including
   Keycloak, `user-profile-service`, `chat-db`, and `user-profile-db` in the
@@ -857,8 +869,9 @@ when changing seeded realm users/roles/clients locally.
   hardening (the realm is a demo realm).
 - Reviews remain simulated in the frontend apps.
 - Chat is persisted and lifecycle-managed through chat-service but still lacks
-  WebSocket/SSE, unread counts, attachments, and moderation. Restaurant access is
-  now owner-scoped via `x-restaurant-id`; order↔conversation participant
+  WebSocket/SSE, unread counts, attachments, and moderation. Customer/restaurant
+  access is now role + conversation-kind scoped, and restaurant access is
+  owner-scoped via `x-restaurant-id`; order↔conversation participant
   cross-checking beyond lifecycle events is still not done.
 - Cross-role order board names are fallback labels from IDs until order-service
   enriches them from user-profile-service and restaurant-service.

@@ -56,6 +56,10 @@
 > 10. **Hợp đồng tên hàng đợi** — `@food-delivery/shared-messaging` nay có
 >    `QUEUE_NAMES` (5 queue nghiệp vụ) + `ALL_QUEUE_NAMES` + `topologyFor()`; mọi
 >    producer/consumer lấy tên queue mặc định từ hằng số này (một nguồn sự thật).
+> 11. **Chat đúng theo vai trò** — backend list/read/send nay lọc theo cả
+>    participant và `kind`: khách chỉ `SHIPPER_CUSTOMER`, nhà hàng chỉ
+>    `SHIPPER_RESTAURANT` của `restaurant_id`, tài xế thấy cả hai; ChatPage mirror
+>    đúng scope này trong từng app flavor.
 >
 > Package `@food-delivery/shared-messaging` tập trung envelope RMQ, **hợp đồng tên
 > hàng đợi**, tên DLQ/retry, chính sách backoff và hợp đồng outbox.
@@ -843,7 +847,9 @@ CQRS chỉ có nhánh Command (không có QueryBus/read-model). Không domain/po
 `delivery.assigned` → upsert 2 hội thoại `(orderId, kind)`; `order.closed` → `updateMany` đóng. Idempotency **theo cấu trúc**
 (`@@unique([orderId,kind])` + updateMany). *Không* có browser route tạo hội thoại. Handler phụ thuộc trực tiếp
 `PrismaService` (không port). **Phân quyền theo tài nguyên:** `ChatActor {userId, roles, restaurantId}` + `isOwningRestaurant`
-yêu cầu `x-restaurant-id === conversation.restaurantId` (không còn role-gated thô); khách/tài xế theo participant-id.
+yêu cầu `x-restaurant-id === conversation.restaurantId` (không còn role-gated thô). List/read/send đều kind-scoped:
+khách chỉ `SHIPPER_CUSTOMER` theo `customerId`, nhà hàng chỉ `SHIPPER_RESTAURANT` theo `restaurant_id`, tài xế được cả hai
+hội thoại khi đúng `shipperId`; admin override để vận hành.
 Manual ACK + DLQ/retry như mọi consumer.
 
 **user-profile-service** — hybrid, **read-model projection xuyên service** (CQRS read-side). Consume `order.created` +
@@ -931,7 +937,7 @@ apps/web/src/features/
 ├── customer/    # RestaurantList, Menu, Cart, Orders, OrderDetail
 ├── restaurant/  # Dashboard, MenuManager, IncomingOrders, shared.tsx (useOwnRestaurant — khoá theo restaurant_id của token)
 ├── shipper/     # AvailableDeliveries, ActiveDeliveries, shared.tsx
-├── chat/        # ChatPage (dùng chung 3 vai trò)
+├── chat/        # ChatPage (dùng chung 3 vai trò, lọc hội thoại theo role/kind)
 ├── admin/  system/  settings/
 ```
 
@@ -978,7 +984,7 @@ lát cắt dọc *thật* ở mức tính năng/màn hình, nhưng các mối qu
 | **DLQ / retry-backoff** | ✅ `<queue>.dlq` + `<queue>.retry.<ttl>ms` (10s/30s/120s) + giới hạn 5 lượt | — |
 | **Saga compensation** | ✅ sweep tự huỷ đơn kẹt PENDING > 10 phút (phát status.changed + order.closed) | — |
 | **Order aggregate split-brain** | ✅ shipper/handoff + cột `version` (optimistic) trong aggregate; bỏ raw `updateMany` | — |
-| **Phân quyền tài nguyên** | ✅ **Hoàn chỉnh:** mỗi nhà hàng 1 tài khoản (claim `restaurant_id`); ownership bắt buộc trên bảng đơn + cập nhật đơn + ghi menu; tài xế theo phân công | Roster shipper bền vững (vẫn chưa có) |
+| **Phân quyền tài nguyên** | ✅ **Hoàn chỉnh:** mỗi nhà hàng 1 tài khoản (claim `restaurant_id`); ownership bắt buộc trên bảng đơn + cập nhật đơn + ghi menu; chat lọc theo role/kind; tài xế theo phân công | Roster shipper bền vững (vẫn chưa có) |
 | **`MenuItemUpdatedEvent`** | ✅ restaurant (producer, outbox) → cart (consumer hybrid) | — |
 | **Hợp đồng tên hàng đợi** | ✅ `QUEUE_NAMES` + `ALL_QUEUE_NAMES` + `topologyFor()` trong `shared-messaging`; mọi service lấy default từ đó | FE `web/constants.ts` vẫn tự mirror tên queue (cosmetic) |
 | **VNPay hoàn tất** | ✅ IPN (prod) **+** URL return verify-chữ-ký → publish idempotent (chạy được cả localhost); FE hiện "Đã thanh toán" | — |

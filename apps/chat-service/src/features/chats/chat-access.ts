@@ -52,7 +52,11 @@ export function canAccessConversation(
   actor: ChatActor,
 ): boolean {
   if (hasRole(actor.roles, 'admin')) return true;
-  if (hasRole(actor.roles, 'customer') && conversation.customerId === actor.userId) {
+  if (
+    hasRole(actor.roles, 'customer') &&
+    conversation.kind === ChatConversationKind.SHIPPER_CUSTOMER &&
+    conversation.customerId === actor.userId
+  ) {
     return true;
   }
   if (hasRole(actor.roles, 'shipper') && conversation.shipperId === actor.userId) {
@@ -68,7 +72,11 @@ export function senderRoleFor(
   if (hasRole(actor.roles, 'shipper') && conversation.shipperId === actor.userId) {
     return ChatParticipantRole.SHIPPER;
   }
-  if (hasRole(actor.roles, 'customer') && conversation.customerId === actor.userId) {
+  if (
+    hasRole(actor.roles, 'customer') &&
+    conversation.kind === ChatConversationKind.SHIPPER_CUSTOMER &&
+    conversation.customerId === actor.userId
+  ) {
     return ChatParticipantRole.CUSTOMER;
   }
   if (isOwningRestaurant(conversation, actor)) {

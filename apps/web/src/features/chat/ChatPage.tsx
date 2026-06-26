@@ -26,6 +26,7 @@ import {
   ChatConversationKind,
   ChatConversationStatus,
   ChatParticipantRole,
+  type AppFlavor,
   type ChatMessageView,
   type ConversationView,
   type RestaurantListItem,
@@ -35,6 +36,16 @@ import { useStore } from '@/store/useStore';
 
 const CONVERSATION_POLL_MS = 5000;
 const MESSAGE_POLL_MS = 3000;
+
+const ROLE_CONVERSATION_KINDS: Record<AppFlavor, readonly ChatConversationKind[]> = {
+  customer: [ChatConversationKind.SHIPPER_CUSTOMER],
+  restaurant: [ChatConversationKind.SHIPPER_RESTAURANT],
+  shipper: [
+    ChatConversationKind.SHIPPER_CUSTOMER,
+    ChatConversationKind.SHIPPER_RESTAURANT,
+  ],
+  system: [],
+};
 
 const KIND_META: Record<
   ChatConversationKind,
@@ -72,6 +83,7 @@ export function ChatPage() {
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   const restaurantMode = APP_FLAVOR === 'restaurant';
+  const allowedKinds = ROLE_CONVERSATION_KINDS[APP_FLAVOR];
 
   useEffect(() => {
     aliveRef.current = true;
@@ -120,7 +132,10 @@ export function ChatPage() {
         const data = await client.listConversations({
           restaurantId: restaurantMode ? ownRestaurantId ?? undefined : undefined,
         });
-        if (aliveRef.current) setConversations(data);
+        const visibleConversations = data.filter((conversation) =>
+          allowedKinds.includes(conversation.kind),
+        );
+        if (aliveRef.current) setConversations(visibleConversations);
       } catch (e) {
         if (showSpinner) {
           if (isApiError(e)) toast('error', e.message);
@@ -130,7 +145,7 @@ export function ChatPage() {
         if (showSpinner && aliveRef.current) setConversationsLoading(false);
       }
     },
-    [canLoadConversations, client, restaurantMode, ownRestaurantId, toast],
+    [allowedKinds, canLoadConversations, client, restaurantMode, ownRestaurantId, toast],
   );
 
   useEffect(() => {
@@ -215,13 +230,22 @@ export function ChatPage() {
   }
 
   const showRestaurantLoading = restaurantMode && restaurantsLoading;
+  const pageSubtitle = restaurantMode
+    ? ownRestaurant
+      ? `${ownRestaurant.name} · Chỉ hội thoại với tài xế.`
+      : 'Chỉ hội thoại giữa nhà hàng và tài xế.'
+    : APP_FLAVOR === 'customer'
+      ? 'Chỉ hội thoại giữa bạn và tài xế.'
+      : APP_FLAVOR === 'shipper'
+        ? 'Hội thoại riêng với khách và nhà hàng theo từng đơn.'
+        : 'Các hội thoại theo đơn hàng.';
 
   return (
     <div>
       <PageHeader
         icon={<MessageCircle className="h-5 w-5" />}
         title="Tin nhắn"
-        subtitle={restaurantMode && ownRestaurant ? ownRestaurant.name : 'Các hội thoại theo đơn hàng.'}
+        subtitle={pageSubtitle}
       />
 
       {showRestaurantLoading ? (

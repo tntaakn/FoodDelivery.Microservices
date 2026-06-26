@@ -1,4 +1,5 @@
 import { type IQueryHandler, QueryHandler } from '@nestjs/cqrs';
+import { ChatConversationKind } from '@food-delivery/shared-types';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
 import { hasRole } from '../chat-access';
@@ -22,10 +23,18 @@ export class ListConversationsHandler
 
     if (!hasRole(query.roles, 'admin')) {
       const access: Prisma.ConversationWhereInput[] = [];
-      if (hasRole(query.roles, 'customer')) access.push({ customerId: query.userId });
+      if (hasRole(query.roles, 'customer')) {
+        access.push({
+          kind: ChatConversationKind.SHIPPER_CUSTOMER,
+          customerId: query.userId,
+        });
+      }
       if (hasRole(query.roles, 'shipper')) access.push({ shipperId: query.userId });
       if (hasRole(query.roles, 'restaurant') && query.restaurantId) {
-        access.push({ restaurantId: query.restaurantId });
+        access.push({
+          kind: ChatConversationKind.SHIPPER_RESTAURANT,
+          restaurantId: query.restaurantId,
+        });
       }
 
       if (access.length === 0) return [];
