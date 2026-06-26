@@ -1,218 +1,164 @@
-# PLAN - FoodDelivery.Microservices
+# PLAN — Monitoring, Observability & Load Testing
+
+Last updated: 2026-06-26
+
+This file was rewritten on 2026-06-26 to cover ONE initiative: building a
+monitoring/observability stack and load-testing the FoodDelivery microservices
+to find, explain, and fix bottlenecks. The previous feature roadmap was retired
+by user decision. Vocabulary and locked decisions are in
+`CONTEXT.md > Observability And Load Testing`; the two test-only security
+bypasses are in `docs/adr/0001` and `docs/adr/0002`.
+
+## Goal
+
+Drive the dockerized backend (through the api-gateway) with Grafana k6 at
+100 -> 200 -> 500 concurrent virtual users, each with its own access token, and
+use a Prometheus + Grafana stack to answer:
 
-Last updated: 2026-06-23
+1. Where is the bottleneck across the full flow (which service + endpoint)?
+2. What causes it (which knob, which resource)?
+3. Did the fix work (before -> after on the key metrics)?
 
-This file tracks the requested functions, technologies, current progress, and
-what remains before the project feels complete.
+Key metrics: **p90/p95/p99 latency**, throughput (RPS), error rate, **CPU%** and
+**memory** per container, Postgres connections/locks, RabbitMQ queue depth +
+consumer lag, and **async lag** (checkout -> order visible).
 
-## Progress Overview
-
-| Area | Status | Done | Missing / next |
-| --- | --- | --- | --- |
-| Monorepo foundation | Done | Turborepo, pnpm workspaces, Node 22, shared packages | Add CI once test/lint strategy is decided |
-| Docker backend | Done | Compose runs Postgres x2, Redis, RabbitMQ, api-gateway, restaurant, cart, order | Slim service images, add one-shot migration job for production-like setup |
-| API Gateway | Done | CORS edge, HS256 JWT verification, trusted `x-user-*` headers, proxy routing, healthcheck | Add real auth integration when auth-service exists |
-| Restaurant service | Done | Restaurant/menu/menu item CRUD slices, Prisma, DDD/CQRS/VSA, parent route validation | Publish `MenuItemUpdatedEvent`, add more admin/menu operations if needed |
-| Cart service | Done | Redis cart, single-restaurant rule, authoritative price lookup, checkout event publish | Publisher confirms or transactional outbox, stable idempotency key or atomic checkout consume |
-| Order service | Done | RabbitMQ consumer, idempotent order creation, owner-scoped queries, status state machine | Role-based authorization, `OrderCreatedEvent`, DLQ/backoff |
-| Web demo | Mostly done | Customer, restaurant, shipper, system visualization, Demo/Live modes | Dockerize web, browser smoke tests, replace simulated features with real APIs |
-| Local runbook | Done | `CONTEXT.md` is the only context/runbook source | Keep `README.md` short and sync major command changes |
-
-## Requested / Planned Features
-
-### Authentication And Users
-
-Status: Not started.
-
-Current behavior:
-
-- The web app uses demo personas.
-- In Live mode, the web app signs HS256 JWTs in the browser with the gateway
-  secret entered in Settings.
-- Gateway verifies JWTs and injects trusted identity headers.
-
-Missing:
-
-- Real auth-service.
-- User database.
-- Password validation.
-- Signup/login/logout endpoints.
-- Refresh tokens or session strategy.
-- Role and permission model shared across backend services.
-
-### Role-Based Authorization
-
-Status: Partial.
-
-Current behavior:
-
-- Gateway authenticates protected routes.
-- Order queries are owner-scoped.
-- The web demo models customer, restaurant, and shipper roles.
-
-Missing:
-
-- Backend role gates for order status transitions.
-- Restaurant owner authorization for restaurant/menu management.
-- Shipper authorization for accepting and completing deliveries.
-- A final contract for `x-user-roles` format and parsing downstream.
-
-### Restaurant And Menu Management
-
-Status: Core backend done, richer product features pending.
-
-Done:
-
-- Create restaurant.
-- List restaurants.
-- Create menu.
-- List menus with items.
-- Create menu item.
-- Update menu item price.
-- Validate nested restaurant/menu/item path ownership.
-
-Missing:
-
-- Update restaurant/profile details.
-- Update menu/menu item name, description, and availability through real backend
-  endpoints.
-- Delete/archive menu items.
-- Restaurant order board backed by real order queries.
-- Publish `MenuItemUpdatedEvent` for price/availability changes.
-
-### Cart And Checkout
-
-Status: Core backend done.
-
-Done:
-
-- Redis cart with TTL.
-- Add, remove, clear, get cart.
-- Single-restaurant cart invariant.
-- Server-authoritative item price/name from restaurant service.
-- Checkout publishes `CartCheckoutEvent`.
-- Cart is cleared after publish on a best-effort basis.
-
-Missing:
-
-- Stronger publish guarantee through publisher confirms or transactional outbox.
-- Better double-click protection with stable idempotency key or atomic Redis
-  consume.
-- Cart revalidation from `MenuItemUpdatedEvent`.
-
-### Orders
-
-Status: Core backend done.
-
-Done:
-
-- Consume checkout event.
-- Create `PENDING` order idempotently.
-- Deduplicate by `eventId` and `cartId`.
-- List current user's orders.
-- Get current user's order detail.
-- Update status through domain state machine.
-
-Missing:
-
-- Role-based status permissions.
-- Restaurant-facing and shipper-facing order query endpoints.
-- Publish `OrderCreatedEvent`.
-- Delivery assignment model.
-- Cancellation/refund rules.
-- Dead-letter queue and retry backoff.
-
-### Shipper Workflow
-
-Status: Simulated in web only.
-
-Done:
-
-- Demo screens for available deliveries and active deliveries.
-- Simulated transitions from `COOKING` to `DELIVERING` to `COMPLETED`.
-
-Missing:
-
-- Backend delivery/assignment bounded context or order-service extension.
-- APIs for available deliveries, accept delivery, complete delivery.
-- Shipper identity and authorization.
-- Real-time delivery updates.
-
-### Reviews And Ratings
-
-Status: Simulated in web only.
-
-Done:
-
-- Customer-facing demo review flow.
-- UI rating components.
-
-Missing:
-
-- Review service or order-service extension.
-- Review persistence.
-- Eligibility rule: only completed orders can be reviewed.
-- Restaurant aggregate/rating read model.
-
-### Realtime / Notifications
-
-Status: Simulated or polling.
-
-Done:
-
-- Web system visualization logs requests and events.
-- Demo mode simulates event flow.
-- Some screens poll.
-
-Missing:
-
-- WebSocket or SSE gateway.
-- Backend event publishing for order lifecycle updates.
-- Notification delivery model.
-- Replacement of polling in the web app.
-
-### Observability And System Visualization
-
-Status: Demo UI done, backend observability pending.
-
-Done:
-
-- Web system page visualizes HTTP hops and event activity.
-- Activity dock and request inspector exist.
-
-Missing:
-
-- Correlation IDs across gateway and services.
-- Structured logging standard.
-- Metrics/tracing.
-- Dashboard fed by real backend telemetry.
-
-### Dev Experience, Tests, And Quality
-
-Status: Partial.
-
-Done:
-
-- TypeScript type-check scripts.
-- Docker Compose local backend.
-- Healthchecks.
-- Consolidated docs in `CONTEXT.md`, `README.md`, and this `PLAN.md`.
-
-Missing:
-
-- ESLint/Prettier configuration.
-- Unit tests for domain invariants.
-- Integration tests for service endpoints.
-- E2E tests for checkout/order flow.
-- Playwright smoke tests for web.
-- CI pipeline.
-
-## Near-Term Suggested Order
-
-1. Add a small seed script so a fresh Docker volume has demo restaurants, menus,
-   items, and optional demo orders.
-2. Add backend role gates for order status updates.
-3. Add real restaurant order-board endpoints.
-4. Dockerize `apps/web` and add it to Compose.
-5. Add a browser smoke test for Demo mode and Live mode.
-6. Decide auth-service scope before expanding user-specific features.
+## Methodology
+
+Fix-first, by user decision: bottleneck points are turned into **env knobs** with
+sensible tuned defaults BUT kept flippable to the naive value, so a before/after
+is still possible if the report wants one. After the fixes are in, build the
+stack, then run baseline -> analyse -> (optionally) flip a knob to demonstrate a
+cause -> re-run.
+
+## Locked decisions
+
+See `CONTEXT.md > Observability And Load Testing > Locked decisions` for the
+authoritative list. In short: stubbed-VNPay full state machine; hybrid token
+strategy (dev-token HS256 main + Keycloak `/token` micro-scenario); ~1000 rows/DB
+tied to VU identities; Tier-2 observability (infra + per-service RED, no tracing);
+one staged run + one breakpoint run; `PAYMENT_FAKE_MODE` off by default.
+
+## Tools
+
+| Concern | Tool | Notes |
+| --- | --- | --- |
+| Load generation | **Grafana k6** | scenarios in `loadtest/`, dev-token signing in `setup()` |
+| Metrics TSDB | **Prometheus** | single store for all sources |
+| Dashboards | **Grafana** | provisioned datasource + dashboards |
+| Container CPU/Mem | **cAdvisor** | per-container, maps to each service |
+| Host metrics | **node-exporter** | host CPU/mem/disk/net headroom |
+| Postgres metrics | **postgres-exporter** | connections, locks, tx, slow queries (x4 DBs) |
+| Redis metrics | **redis-exporter** | cart-redis ops/memory |
+| RabbitMQ metrics | **rabbitmq_prometheus** plugin | queue depth, publish/ack rate, unacked |
+| k6 -> Prometheus | **Prometheus remote write** | live k6 p90/95/99, RPS, errors in Grafana |
+| Per-service RED | **prom-client** in NestJS | `/metrics` per service, scraped by Prometheus |
+| (rejected) tracing | OpenTelemetry + Tempo/Jaeger | out of scope; revisit if span-level needed |
+
+## Execution plan (phased)
+
+### Phase 0 — Bottleneck fixes as knobs
+
+Turn every high-impact bottleneck into a tunable env knob (new sensible default,
+flippable back) and fix the one genuine defect. Verify: services build and a
+1-VU smoke run still completes the full flow.
+
+| Point | Where | Today | Change | Knob |
+| --- | --- | --- | --- | --- |
+| Async drain throttle | order/chat/user-profile consumers | `RABBITMQ_PREFETCH=1` | raise default (e.g. 16) | `RABBITMQ_PREFETCH` |
+| Event publish latency | restaurant + order outbox relay | `OUTBOX_POLL_INTERVAL_MS=2000` | lower default (e.g. 500) | `OUTBOX_POLL_INTERVAL_MS` |
+| DB pool exhaustion | all Prisma services | no `connection_limit` | set explicit default | `DB_CONNECTION_LIMIT` (-> DATABASE_URL) |
+| Horizontal scaling | order/restaurant services | 1 replica | scalable via compose | `docker compose up --scale` |
+| Unbounded read (defect) | `GET /orders` | `findMany` no limit | add `?limit=&cursor=`, default 20 | `ORDERS_PAGE_DEFAULT` / `ORDERS_PAGE_MAX` |
+
+Left as-is (measured, not auto-fixed): the cart add-item synchronous price hop to
+restaurant-service (it enforces server-authoritative price — caching it would
+change correctness, so it stays a measured hop), and `apply-menu-item-update`'s
+all-carts loop (not on the customer hot path).
+
+Also in Phase 0: add `PAYMENT_FAKE_MODE` (off by default) + a test-only complete
+endpoint to payment-service (`docs/adr/0002`).
+
+Note: adding pagination to `GET /orders` is a response-behaviour change — verify
+the customer frontend still renders its order list against the default limit.
+
+### Phase 1 — Observability stack
+
+`docker-compose.observability.yml` overlay adds Prometheus, Grafana, cAdvisor,
+node-exporter, postgres-exporter (x4), redis-exporter; enable the RabbitMQ
+prometheus plugin. Add `prom-client` RED `/metrics` to each NestJS service.
+Provision the Grafana datasource + dashboards (one System Overview + one
+per-service). Verify: every target is `up` in Prometheus and panels render.
+
+### Phase 2 — Seed (~1000 rows/DB, tied to VU identities)
+
+Extend `apps/restaurant-service/prisma/seed.js` to ~150 restaurants / ~1000 menu
+items. Add seed scripts for order_db, chat_db, user_profile_db that create
+~1000 rows each, with `customerId = lt-cust-00001..00500` and mixed order
+statuses, plus matching profiles + snapshots + chat. One `pnpm db:seed:all`.
+Verify: row counts ~1000/DB and a sample VU id has order history.
+
+### Phase 3 — k6 harness
+
+`loadtest/`: dev-token signing helper (`sub = lt-cust-${__VU padded}`), the
+scenario library (below), staged + breakpoint options, thresholds, custom
+`async_lag` trend metric, Prometheus remote-write output. Verify: 1-VU run is
+green end to end; tokens accepted by the gateway.
+
+### Phase 4 — Run
+
+Baseline staged run (100/200/500, 4-min holds) + breakpoint run, with the
+observability stack recording. Then, per chosen experiments, flip one knob and
+re-run for a before/after. Verify: clean plateaus visible in Grafana per level.
+
+### Phase 5 — Analysis & report
+
+Per level: p90/95/99 per endpoint, RPS, error rate, CPU/Mem per service, DB +
+queue health, async lag. Identify the bottleneck service/endpoint/resource, name
+the cause (knob/resource), and show the before/after for any knob flipped.
+
+## Test scenarios
+
+1. **Browse-read (public)** — list restaurants + view a random menu. Stresses
+   restaurant-service reads + Postgres. No token.
+2. **Customer journey (main)** — token -> browse -> add N items -> checkout ->
+   poll order -> fake-complete payment -> view orders. Exercises all four queues.
+3. **Checkout / async-pipeline stress** — higher checkout ratio to flood
+   `cart_checkout_queue`; watch queue depth, consumer lag, outbox lag, async lag.
+4. **Order-history read stress** — VUs with large seeded history hammer
+   `GET /orders`; validates the pagination fix and DB read behaviour.
+5. **Breakpoint** — continuous 0 -> 800+ to find the knee.
+6. **Soak (optional)** — 100 VU for 30-60 min to catch memory/connection leaks.
+7. **IdP micro-scenario** — Keycloak `/token` (ROPC) to characterise the IdP
+   separately from business load.
+
+Traffic mix per main-journey iteration: browse 100%, add-to-cart ~40%,
+checkout ~15% (browse-heavy, realistic), with think-time `sleep` between steps.
+
+## SLO thresholds (k6 pass/fail — starting points, tune after baseline)
+
+- `http_req_failed` rate < 1%
+- read endpoints (`/restaurants*`, `/orders`) p95 < 800ms
+- write/checkout (`/cart*`, `/cart/checkout`) p95 < 1500ms
+- `async_lag` (checkout -> order visible) p95 < 5s
+
+## Repo layout
+
+```
+docker-compose.observability.yml      # overlay: prometheus, grafana, exporters
+observability/
+  prometheus/prometheus.yml           # scrape config (services + exporters + k6 RW)
+  grafana/provisioning/{datasources,dashboards}/
+loadtest/
+  lib/auth.js                         # dev-token HS256 signing per VU
+  lib/flow.js                         # shared journey steps
+  scenarios/*.js                      # one file per scenario above
+  run-staged.js  run-breakpoint.js
+seed/                                 # cross-service ~1000-row seeders (+ db:seed:all)
+```
+
+## Out of scope
+
+Host-run Vite frontends (3000-3003), real VNPay under load, distributed tracing,
+CI integration, and production hardening of the dev-token / fake-payment bypasses
+(tracked as security follow-ups in `docs/adr/0001` and `0002`).

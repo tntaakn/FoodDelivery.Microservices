@@ -1032,3 +1032,77 @@ Expected health endpoints:
   immediately before running that service. Prefer Docker for the full backend.
   Root `pnpm build` and `pnpm lint` are intentionally serialized so Prisma
   generation does not clobber another service during local checks.
+
+## Observability And Load Testing
+
+Added 2026-06-26 after a design review (`/grill-with-docs`). This section is the
+canonical vocabulary and the locked decisions for the monitoring/observability
+and load-testing work. The execution plan lives in `PLAN.md`; the two test-only
+security bypasses are recorded in `docs/adr/`.
+
+### Language
+
+**System Under Test (SUT)**:
+The dockerized backend reached through the api-gateway. The host-run Vite
+frontends (3000-3003) and the external VNPay sandbox are NOT part of the SUT.
+_Avoid_: "the system", "the app" (ambiguous with the frontends).
+
+**Virtual User (VU)**:
+One simulated concurrent client driven by k6. Each VU carries its own identity
+(`sub = lt-cust-NNNNN`) and its own access token. "100/200/500 concurrent users"
+means 100/200/500 VUs.
+_Avoid_: "user" when you mean a VU, "thread", "connection".
+
+**Dev token**:
+A self-signed HS256 JWT minted by the load test with the gateway `JWT_SECRET`.
+The gateway's `verifyDevToken` path accepts it before trying Keycloak, so VUs
+authenticate without the IdP. See `docs/adr/0001`.
+_Avoid_: "Keycloak token" (that is the real RS256 token from the login flow).
+
+**Async lag**:
+The wall-clock delay from `POST /cart/checkout` returning to the order becoming
+visible on `GET /orders`. It spans the outbox relay poll + RabbitMQ + the
+order-service consumer, and is invisible to a single k6 HTTP timing — it is
+measured by polling.
+_Avoid_: "latency" unqualified (reserve that for synchronous HTTP timing).
+
+**RED metrics**:
+Per-service Rate / Errors / Duration, exposed by each NestJS service on
+`/metrics` and scraped by Prometheus. Used to localise a bottleneck to a
+specific service+endpoint.
+_Avoid_: "app metrics", "custom metrics".
+
+**Bottleneck knob**:
+A configuration value (env var) that throttles throughput and is the independent
+variable of a "find the cause of the bottleneck" experiment: `RABBITMQ_PREFETCH`,
+`OUTBOX_POLL_INTERVAL_MS`, DB `connection_limit`, service replica count.
+_Avoid_: "setting", "flag" (reserve "flag" for boolean feature toggles).
+
+**Staged run** / **Breakpoint run**:
+Staged run = one k6 `ramping-vus` execution with 100/200/500 plateaus held long
+enough to read stable percentiles. Breakpoint run = a continuous ramp past 500
+to find the knee where the SUT breaks.
+_Avoid_: "load test" unqualified.
+
+### Locked decisions (design review 2026-06-26)
+
+1. **SUT scope** — full state machine with a stubbed VNPay (all four queues:
+   `cart_checkout` -> order -> `payment_completed` -> `chat_lifecycle` +
+   `user_profile`). Real VNPay is never driven under load.
+2. **Token strategy** — Hybrid: dev-token HS256 (unique `sub` per VU) for the
+   main business load; a small separate scenario hits Keycloak's `/token` endpoint
+   to characterise the IdP. See `docs/adr/0001`.
+3. **Seed shape** — ~1000 rows per database, tied to the VU identities
+   (`lt-cust-NNNNN`) so every VU starts with real order history; ~150 restaurants
+   / ~1000 menu items as the browse surface.
+4. **Methodology** — fix-first by user decision. Bottleneck points are turned into
+   env knobs (default = sensible tuned value, flippable back to the naive value so
+   a before/after is still possible).
+5. **Observability depth** — Tier 2: infra metrics (Prometheus + Grafana +
+   cAdvisor + node-exporter + postgres-exporter + redis-exporter + RabbitMQ
+   prometheus plugin + k6) PLUS per-service RED metrics and queue/consumer-lag.
+   No distributed tracing.
+6. **Load profile** — one staged run (100/200/500 with 4-min holds) + one
+   breakpoint run; browse-heavy traffic mix; k6 thresholds as pass/fail SLOs.
+7. **Payment stub** — `PAYMENT_FAKE_MODE` env in payment-service, OFF by default,
+   test-only completion endpoint. See `docs/adr/0002`.
