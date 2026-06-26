@@ -1,0 +1,178 @@
+{
+  "label": "bp-knee",
+  "start": 1782480307,
+  "end": 1782480377,
+  "containers": {
+    "api-gateway-container": {
+      "cpu_peak": 118.0,
+      "cpu_avg": 99.3,
+      "mem_peak_mib": 83.2,
+      "samples": 6
+    },
+    "cadvisor-container": {
+      "cpu_peak": 2.2,
+      "cpu_avg": 1.3,
+      "mem_peak_mib": 67.4,
+      "samples": 6
+    },
+    "cart-redis-container": {
+      "cpu_peak": 6.4,
+      "cpu_avg": 3.6,
+      "mem_peak_mib": 16.9,
+      "samples": 6
+    },
+    "cart-service-container": {
+      "cpu_peak": 47.9,
+      "cpu_avg": 35.4,
+      "mem_peak_mib": 96.0,
+      "samples": 6
+    },
+    "chat-db-container": {
+      "cpu_peak": 8.8,
+      "cpu_avg": 1.6,
+      "mem_peak_mib": 32.0,
+      "samples": 6
+    },
+    "chat-postgres-exporter-container": {
+      "cpu_peak": 2.1,
+      "cpu_avg": 0.4,
+      "mem_peak_mib": 16.1,
+      "samples": 6
+    },
+    "chat-service-container": {
+      "cpu_peak": 21.8,
+      "cpu_avg": 4.7,
+      "mem_peak_mib": 99.8,
+      "samples": 6
+    },
+    "grafana-container": {
+      "cpu_peak": 1.0,
+      "cpu_avg": 0.3,
+      "mem_peak_mib": 154.8,
+      "samples": 6
+    },
+    "keycloak-container": {
+      "cpu_peak": 0.5,
+      "cpu_avg": 0.5,
+      "mem_peak_mib": 447.7,
+      "samples": 6
+    },
+    "nice_colden": {
+      "cpu_peak": 693.9,
+      "cpu_avg": 382.2,
+      "mem_peak_mib": 587.3,
+      "samples": 6
+    },
+    "node-exporter-container": {
+      "cpu_peak": 2.4,
+      "cpu_avg": 0.7,
+      "mem_peak_mib": 19.1,
+      "samples": 6
+    },
+    "order-db-container": {
+      "cpu_peak": 117.4,
+      "cpu_avg": 87.1,
+      "mem_peak_mib": 121.6,
+      "samples": 6
+    },
+    "order-postgres-exporter-container": {
+      "cpu_peak": 2.4,
+      "cpu_avg": 0.4,
+      "mem_peak_mib": 13.7,
+      "samples": 6
+    },
+    "order-service-container": {
+      "cpu_peak": 88.0,
+      "cpu_avg": 65.2,
+      "mem_peak_mib": 135.8,
+      "samples": 6
+    },
+    "payment-service-container": {
+      "cpu_peak": 11.9,
+      "cpu_avg": 6.1,
+      "mem_peak_mib": 94.7,
+      "samples": 6
+    },
+    "prometheus-container": {
+      "cpu_peak": 1.3,
+      "cpu_avg": 0.8,
+      "mem_peak_mib": 150.8,
+      "samples": 6
+    },
+    "rabbitmq-container": {
+      "cpu_peak": 242.8,
+      "cpu_avg": 93.5,
+      "mem_peak_mib": 206.4,
+      "samples": 6
+    },
+    "redis-exporter-container": {
+      "cpu_peak": 2.2,
+      "cpu_avg": 0.5,
+      "mem_peak_mib": 16.4,
+      "samples": 6
+    },
+    "restaurant-db-container": {
+      "cpu_peak": 26.5,
+      "cpu_avg": 19.9,
+      "mem_peak_mib": 64.7,
+      "samples": 6
+    },
+    "restaurant-postgres-exporter-container": {
+      "cpu_peak": 2.5,
+      "cpu_avg": 0.7,
+      "mem_peak_mib": 13.6,
+      "samples": 6
+    },
+    "restaurant-service-container": {
+      "cpu_peak": 256.1,
+      "cpu_avg": 196.9,
+      "mem_peak_mib": 111.1,
+      "samples": 6
+    },
+    "user-profile-db-container": {
+      "cpu_peak": 15.2,
+      "cpu_avg": 7.9,
+      "mem_peak_mib": 49.2,
+      "samples": 6
+    },
+    "user-profile-postgres-exporter-container": {
+      "cpu_peak": 2.1,
+      "cpu_avg": 0.3,
+      "mem_peak_mib": 17.3,
+      "samples": 6
+    },
+    "user-profile-service-container": {
+      "cpu_peak": 51.5,
+      "cpu_avg": 30.4,
+      "mem_peak_mib": 120.2,
+      "samples": 6
+    }
+  },
+  "queues": {
+    "cart_checkout_queue": {
+      "ready_peak": 0,
+      "ready_avg": 0.0,
+      "unack_peak": 2
+    },
+    "chat_lifecycle_queue": {
+      "ready_peak": 0,
+      "ready_avg": 0.0,
+      "unack_peak": 0
+    },
+    "menu_item_updated_queue": {
+      "ready_peak": 0,
+      "ready_avg": 0.0,
+      "unack_peak": 0
+    },
+    "payment_completed_queue": {
+      "ready_peak": 0,
+      "ready_avg": 0.0,
+      "unack_peak": 1
+    },
+    "user_profile_queue": {
+      "ready_peak": 0,
+      "ready_avg": 0.0,
+      "unack_peak": 2
+    }
+  }
+}

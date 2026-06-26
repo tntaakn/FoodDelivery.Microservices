@@ -1,0 +1,146 @@
+services:
+  message-broker:
+    ports:
+      - "15692:15692"
+    volumes:
+      - ./observability/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: prometheus-container
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --web.enable-lifecycle
+      - --web.enable-remote-write-receiver
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      - api-gateway
+      - cadvisor
+      - node-exporter
+      - restaurant-postgres-exporter
+      - order-postgres-exporter
+      - chat-postgres-exporter
+      - user-profile-postgres-exporter
+      - redis-exporter
+      - message-broker
+    networks:
+      - food-delivery-net
+
+  grafana:
+    image: grafana/grafana:11.1.4
+    container_name: grafana-container
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_METRICS_ENABLED: "true"
+    ports:
+      - "3004:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+    networks:
+      - food-delivery-net
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    container_name: cadvisor-container
+    restart: unless-stopped
+    privileged: true
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /dev/disk:/dev/disk:ro
+    networks:
+      - food-delivery-net
+
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    container_name: node-exporter-container
+    restart: unless-stopped
+    pid: host
+    command:
+      - --path.rootfs=/host
+    ports:
+      - "9100:9100"
+    volumes:
+      - /:/host:ro
+    networks:
+      - food-delivery-net
+
+  restaurant-postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.15.0
+    container_name: restaurant-postgres-exporter-container
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_NAME: postgresql://food_delivery_user:SecurePassword123@restaurant-db:5432/restaurant_db?sslmode=disable
+    depends_on:
+      restaurant-db:
+        condition: service_healthy
+    networks:
+      - food-delivery-net
+
+  order-postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.15.0
+    container_name: order-postgres-exporter-container
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_NAME: postgresql://food_delivery_user:SecurePassword123@order-db:5432/order_db?sslmode=disable
+    depends_on:
+      order-db:
+        condition: service_healthy
+    networks:
+      - food-delivery-net
+
+  chat-postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.15.0
+    container_name: chat-postgres-exporter-container
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_NAME: postgresql://food_delivery_user:SecurePassword123@chat-db:5432/chat_db?sslmode=disable
+    depends_on:
+      chat-db:
+        condition: service_healthy
+    networks:
+      - food-delivery-net
+
+  user-profile-postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.15.0
+    container_name: user-profile-postgres-exporter-container
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_NAME: postgresql://food_delivery_user:SecurePassword123@user-profile-db:5432/user_profile_db?sslmode=disable
+    depends_on:
+      user-profile-db:
+        condition: service_healthy
+    networks:
+      - food-delivery-net
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.62.0
+    container_name: redis-exporter-container
+    restart: unless-stopped
+    environment:
+      REDIS_ADDR: redis://cart-redis:6379
+    depends_on:
+      cart-redis:
+        condition: service_healthy
+    networks:
+      - food-delivery-net
+
+volumes:
+  prometheus_data:
+  grafana_data:

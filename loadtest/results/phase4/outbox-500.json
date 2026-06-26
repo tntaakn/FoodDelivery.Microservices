@@ -1,0 +1,14 @@
+{
+  "label": "outbox-500",
+  "n": 20,
+  "relay_lag_ms": {
+    "median": 429.6,
+    "avg": 292.8,
+    "p95": 540.6,
+    "max": 540.6
+  },
+  "total_lag_ms": {
+    "median": 473.2,
+    "p95": 586.3
+  }
+}

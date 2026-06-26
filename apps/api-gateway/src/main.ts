@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { createHttpMetricsMiddleware, MetricsService } from '@food-delivery/observability';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
@@ -10,6 +11,7 @@ async function bootstrap(): Promise<void> {
   // untouched into http-proxy-middleware. Nest's default body parser would
   // buffer the stream and break POST/PUT proxying to the microservices.
   const app = await NestFactory.create(AppModule, { bodyParser: false });
+  app.use(createHttpMetricsMiddleware(app.get(MetricsService)));
 
   // Drain in-flight requests on SIGTERM/SIGINT (container stop / redeploy)
   // instead of cutting sockets abruptly.

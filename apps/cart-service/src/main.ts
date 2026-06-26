@@ -1,4 +1,5 @@
 import { Logger, ValidationPipe } from '@nestjs/common';
+import { createHttpMetricsMiddleware, MetricsService } from '@food-delivery/observability';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { type MicroserviceOptions, Transport } from '@nestjs/microservices';
@@ -27,7 +28,7 @@ async function bootstrap(): Promise<void> {
 
   // All business routes live under /api/v1 (the gateway forwards the full
   // original URL). `/health` is excluded so probes hit it directly.
-  app.setGlobalPrefix('api/v1', { exclude: ['health'] });
+  app.setGlobalPrefix('api/v1', { exclude: ['health', 'metrics'] });
 
   app.useGlobalPipes(
     new ValidationPipe({
@@ -39,6 +40,7 @@ async function bootstrap(): Promise<void> {
 
   // Domain invariant violations (e.g. "items from two restaurants") -> 400.
   app.useGlobalFilters(new DomainExceptionFilter());
+  app.use(createHttpMetricsMiddleware(app.get(MetricsService)));
 
   // [CRITICAL] NO CORS here. The API gateway is the single browser-facing edge
   // and owns CORS; enabling it downstream causes duplicate

@@ -71,6 +71,10 @@ Dev credentials:
 
 - PostgreSQL: `food_delivery_user` / `SecurePassword123`
 - RabbitMQ Management UI: `http://localhost:15673`, `guest` / `guest`
+- Observability overlay:
+  - Prometheus: `http://localhost:9090`
+  - Grafana: `http://localhost:3004`, `admin` / `admin`
+  - RabbitMQ prometheus metrics: `http://localhost:15692/metrics`
 - Keycloak Admin Console: `http://localhost:8080`, master admin `admin` / `admin`
 - Keycloak realm `food-delivery`, public client `food-delivery-web`
 - Keycloak sample users:
@@ -115,6 +119,20 @@ curl http://localhost:5005/health
 curl http://localhost:5006/health
 curl http://localhost:8080/realms/food-delivery/.well-known/openid-configuration
 ```
+
+Run the Phase 1 observability overlay when working on monitoring/load testing:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.observability.yml up -d --build
+curl http://localhost:9090/-/ready
+curl -u admin:admin http://localhost:3004/api/health
+curl http://localhost:9090/api/v1/targets?state=active
+```
+
+The overlay keeps the base compose debug ports unchanged. Prometheus is on host
+`9090`, Grafana on host `3004`, and RabbitMQ prometheus metrics on host `15692`.
+cAdvisor is intentionally scraped only inside Docker at `cadvisor:8080` (no host
+port) to avoid local `8081` conflicts.
 
 Run frontend apps on the host. Each command starts the same Vite codebase in a
 different app flavor and port:
@@ -1106,3 +1124,255 @@ _Avoid_: "load test" unqualified.
    breakpoint run; browse-heavy traffic mix; k6 thresholds as pass/fail SLOs.
 7. **Payment stub** — `PAYMENT_FAKE_MODE` env in payment-service, OFF by default,
    test-only completion endpoint. See `docs/adr/0002`.
+
+### Phase 1 status — Observability stack (DONE 2026-06-26)
+
+Phase 1 shipped as an overlay, not as changes to the base compose workflow:
+
+- `docker-compose.observability.yml` adds Prometheus, Grafana, cAdvisor,
+  node-exporter, postgres-exporter for `restaurant_db` / `order_db` / `chat_db` /
+  `user_profile_db`, redis-exporter, and a RabbitMQ prometheus-plugin overlay.
+- `observability/prometheus/prometheus.yml` scrapes every source every 5 seconds
+  and starts Prometheus with remote-write receiver enabled for k6 Phase 3
+  (`http://localhost:9090/api/v1/write`).
+- `observability/grafana/provisioning/**` provisions the Prometheus datasource
+  and dashboard provider. Dashboards live in `observability/grafana/dashboards/`:
+  **FoodDelivery System Overview** and **FoodDelivery Service RED**.
+- `observability/rabbitmq/enabled_plugins` enables
+  `[rabbitmq_management,rabbitmq_prometheus]` only when the overlay is active.
+- `packages/observability` is the shared Prometheus helper package. It ships JS
+  runtime files plus `.d.ts` types (instead of raw TS decorators) so it matches
+  this repo's raw workspace package/runtime pattern.
+- All 7 backend HTTP processes expose root `/metrics`: `api-gateway`,
+  `restaurant-service`, `cart-service`, `order-service`, `payment-service`,
+  `chat-service`, and `user-profile-service`. Metrics include prom-client default
+  Node/process metrics plus HTTP RED:
+  `http_requests_total{service,method,route,status_code}` and
+  `http_request_duration_seconds_bucket{service,method,route,status_code}`.
+
+Phase 1 live verification completed on 2026-06-26:
+
+- Sequential lint passed for all 7 backend services. Do not run Prisma-service
+  lint in parallel for this check; concurrent `prisma generate` can overwrite the
+  shared local `@prisma/client` and produce false model errors.
+- `docker compose -f docker-compose.yml -f docker-compose.observability.yml config`
+  passed.
+- `docker compose -f docker-compose.yml -f docker-compose.observability.yml up -d --build`
+  rebuilt/recreated the backend + overlay successfully. During verification,
+  `node-exporter` initially failed with `/:/host:ro,rslave` because this host's
+  root mount is not shared/slave; the overlay now uses read-only `/:/host:ro`.
+  cAdvisor's host port mapping was also removed because local `8081` was already
+  held; Prometheus scrapes it through Docker DNS at `cadvisor:8080`.
+- All 17 Prometheus active targets were `up`: 7 backend services, Prometheus,
+  Grafana, cAdvisor, node-exporter, 4 Postgres exporters, redis-exporter, and
+  RabbitMQ (`message-broker:15692`).
+- Grafana API confirmed the provisioned dashboards are discoverable:
+  `FoodDelivery System Overview` and `FoodDelivery Service RED`.
+
+Phase 1 smoke commands:
+
+```bash
+for port in 5000 5001 5002 5003 5004 5005 5006; do
+  curl -fsS "http://localhost:$port/health" >/dev/null
+  curl -fsS "http://localhost:$port/metrics" | rg -m1 '^http_requests_total'
+done
+
+curl -fsS http://localhost:15692/metrics | rg -m1 '^# HELP rabbitmq_queue_messages_ready'
+curl -fsS http://localhost:9090/-/ready
+curl -fsS -u admin:admin 'http://localhost:3004/api/search?query=FoodDelivery'
+curl -fsS http://localhost:9090/api/v1/targets?state=active
+```
+
+### Phase 2 status — Load-test seed (DONE 2026-06-26)
+
+Seeded ~1000 rows per database tied to the VU identities so every VU starts with
+real order history and the browse surface is large. Locked decisions: per-service
+in-container seeders + deterministic UUIDs, "Proposed" shape, "Mirror lifecycle"
+realism. The execution plan + the full shipped-files/verify list live in `PLAN.md`
+Phase 2; the seed-directory overview is in `seed/README.md`.
+
+Design (why it is built this way):
+
+- The four databases are separate and are seeded by separate per-service scripts
+  (`apps/<svc>/prisma/seed-loadtest.js`) running INSIDE each service container, so
+  each uses that service's own generated `@prisma/client`. This SIDESTEPS the
+  documented host-Prisma clobbering (see Known Gaps) entirely — no host
+  `prisma generate` is run for seeding.
+- Cross-database consistency (the same `orderId` / `customerId` / `restaurantId` /
+  `menuItemId` in every DB) comes purely from DETERMINISTIC generation in
+  `packages/loadtest-seed/src/dataset.js`: RFC-4122 UUIDv5 ids (so generated
+  restaurant/menu-item ids also pass cart-service `@IsUUID()`), a seeded PRNG, and
+  a fixed time anchor (`2026-06-26T00:00:00Z`, no `Date.now()`). Each seeder
+  independently regenerates the identical dataset, so a re-run is idempotent.
+- The generator lives under `packages/` only because every service Dockerfile does
+  `COPY packages ./packages`, so it is baked into each image for free; the seeders
+  `require` it by relative path and add NO dependency edge.
+- The 150 generated restaurants are opt-in (a separate `seed-loadtest.js`), NOT an
+  extension of `restaurant-service/prisma/seed.js` (the boot-time demo seed). So a
+  normal `docker compose up` still shows only the 4 demo restaurants; the whole
+  load-test dataset is opt-in via `pnpm db:seed:all`.
+
+Load-test identity conventions:
+
+- Customers: `lt-cust-00001 .. lt-cust-00500` (the VU `sub` values). Each has a
+  `UserProfile` (`<id>@loadtest.local`) and order history. `lt-cust-00001..00020`
+  carry a large history (21–50 orders each) to exercise the `GET /orders`
+  pagination fix.
+- Shippers: synthetic roster `lt-ship-01 .. lt-ship-08` on assigned orders.
+- Generated restaurants are named `[LT] <cuisine> <place> <NN>`.
+- Each seeder deletes only its own `lt-`-prefixed rows before re-inserting, so the
+  committed demo data (4 demo restaurants, real Keycloak-sub orders/profiles) is
+  preserved.
+
+Seeded shape (generated rows; demo rows preserved on top): restaurant_db 150
+restaurants / 988 items; order_db 1201 orders / 3039 items (COMPLETED 596,
+CANCELLED 194, COOKING 147, DELIVERING 140, PENDING 124); chat_db 1624
+conversations / 4012 messages; user_profile_db 500 profiles / 1201 snapshots.
+
+Runbook (one-time rebuild bakes the seeders into the images, then seed):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.observability.yml up -d --build \
+  restaurant-service order-service chat-service user-profile-service
+pnpm db:seed:all
+```
+
+Phase 2 verification completed 2026-06-26: `pnpm db:seed:all` ran green against
+freshly built images and is idempotent (re-run produced identical counts). DB
+counts matched the shape above. End-to-end through the gateway with an HS256
+dev token (`sub=lt-cust-00001`, see `docs/adr/0001`): `GET /api/v1/orders?limit=5`
+returned 5 orders, `?cursor=` paged the next 5 distinct orders, and
+`GET /api/v1/users/me` returned the seeded profile + stats (total 35 = completed
+16 + cancelled 10 + active 9), confirming order_db ↔ user_profile_db consistency.
+
+### Phase 3 status — k6 harness (DONE 2026-06-26)
+
+Built the Grafana k6 load-test harness in `loadtest/`. The execution plan + the
+full shipped-files/verify list live in `PLAN.md` Phase 3; the runbook is in
+`loadtest/README.md`.
+
+Two decisions locked with the user this phase:
+
+- **k6 runtime: Dockerized via `loadtest/run.sh`.** k6 is NOT installed on the
+  host. `run.sh` launches `grafana/k6` in a throwaway container ON the compose
+  network (`fooddeliverymicroservices_food-delivery-net`), so scripts reach the
+  SUT by service DNS (`api-gateway:5000`, `prometheus:9090`, `keycloak:8080`) with
+  nothing installed and no compose edit. Defaults target that mode; every URL is
+  overridable via env. `K6_RW=1` adds Prometheus remote-write output
+  (`-o experimental-prometheus-rw` → `http://prometheus:9090/api/v1/write`).
+- **IdP micro-scenario: no-login probe.** The realm has
+  `directAccessGrantsEnabled=false`, so ROPC is disabled. Instead of changing the
+  realm (a security-relevant edit needing `down -v`), `scenarios/idp-token.js`
+  measures IdP responsiveness via discovery + JWKS (must 200) and the token
+  endpoint (EXPECTED 4xx; assert it responds and time it).
+
+How the harness authenticates: `loadtest/lib/auth.js` mints HS256 dev tokens IN
+k6 (`k6/crypto` HMAC + `k6/encoding` base64url), one unique `sub` per VU
+(`lt-cust-${VU padded}`, matching the Phase 2 seed), accepted by the gateway's
+`verifyDevToken` path (`docs/adr/0001`). The headline async metric `async_lag`
+(checkout → order visible on `GET /orders`) is measured by polling in
+`pollOrderByCartId`. Every request carries a stable `name` tag so k6 + Prometheus
+group per-endpoint and the SLO thresholds bind.
+
+Harness defect found + fixed during verify: the customer journey leaves a
+non-checked-out cart on most add iterations; the Cart's single-restaurant rule
+then 4xx'd the next iteration's add from a different restaurant (a self-inflicted
+~1.5% error rate that would breach the `<1%` SLO). Fixed with `clearCart()` at the
+start of each add (fresh session; harmless 204 on an empty cart).
+
+Phase 3 verification completed 2026-06-26 (stack + overlay up and seeded): 1-VU
+`checkout-stress` was 100% checks / 0% failures with 15 checkouts → 15 orders and
+`async_lag` p95 512ms; the journey at 5 VUs was 208/208 checks / 0% failures after
+the `clearCart` fix (async_lag p95 982ms); browse-read, order-history (cursor
+paging), idp-token (discovery/JWKS 200, token 4xx-responds), and soak (journey
+reuse) all green; `run-staged.js` / `run-breakpoint.js` parse and resolve their
+scenarios/thresholds via `k6 inspect`. Tokens accepted by the gateway. Next:
+Phase 4 (run the staged + breakpoint loads with the stack recording).
+
+Load-test main-run note: to also drive the `payment_completed` queue, set
+`PAYMENT_FAKE_MODE=true` on payment-service and run with `PAYMENT_MODE=vnpay|mixed`
+(default `cod` reaches COOKING with no payment step, so it works with fake mode
+OFF). Restore `PAYMENT_FAKE_MODE` OFF afterwards (safe default, `docs/adr/0002`).
+
+### Phase 4 status — Run (DONE 2026-06-26)
+
+Ran the canonical staged + breakpoint loads with the observability stack recording
+(`K6_RW=1`), plus three isolated knob before/after experiments. All raw data and
+the collection tooling are in `loadtest/results/phase4/` (see its `README.md`),
+which is the self-contained source for the Phase 5 `EVALUATION_REPORT.md`. The
+execution record + file list live in `PLAN.md` Phase 4.
+
+Decisions taken with the user this phase: main staged run in `PAYMENT_MODE=mixed`
+with `PAYMENT_FAKE_MODE=true` (then restored OFF); 4-min holds (locked); soak
+skipped; horizontal-scaling ×2 NOT run (it becomes a Phase 5 recommendation).
+
+What was measured:
+
+- **Staged** (100/200/500, 4-min holds, mixed): all latency SLOs passed
+  (read p95 <200ms, checkout p95 182ms, async_lag p95 547ms). `http_req_failed`
+  15.7% overall — entirely the 500 level. 100→200 doubles served RPS (160→320) at
+  flat latency, 0% errors. At 500: ~29% errors, served RPS 683.
+- **Breakpoint:** aborted at **435 VUs / 5.12%**; knee (err>5%) ~380 VUs / ~540 RPS;
+  clean to ~320 VUs.
+- **Knobs:** `RABBITMQ_PREFETCH` 16→1 (async_lag median 35→567ms, cart_checkout_queue
+  0→18 ready), `OUTBOX_POLL_INTERVAL_MS` 500→2000 (order→user_profile relay_lag
+  median 430→1506ms, p95 541→3253ms), `DB_CONNECTION_LIMIT` 20→5 (GET /orders RED
+  p95 49→84ms). All restored to tuned defaults afterwards.
+
+Findings (full analysis is Phase 5):
+
+1. **Bottleneck = the single-process api-gateway (edge proxy).** At the knee the
+   gateway pegs ~1 core (118–127% CPU) while downstream RED error rate stays 0% and
+   Postgres is light; the client failures are **status-0 connection drops**, not
+   5xx — requests fail at the edge, not in the services/DB.
+2. **The async stack is NOT a bottleneck:** business queues stay empty (ready peak 0)
+   at every level and `async_lag` p95 holds ~520–560ms up to the knee — the Phase 0
+   tuned async defaults (`PREFETCH=16`, `OUTBOX=500`) absorb the load.
+3. **Secondary DB pressure:** `restaurant_db` pool peaked at 22 ≈ cap 20 under the
+   browse-heavy 500-VU load (restaurant-service is the busiest downstream).
+
+Important caveats (carry into the report): the k6 load generator is **co-located**
+on the same 16-core / 7.6 GiB WSL2 host and consumes ~7–12 cores at 500 VUs, so the
+~380-VU knee is partly a co-location artifact — a dedicated load-gen host would push
+it higher (served-request latencies and the relative knob before/afters are
+unaffected). On this host **cAdvisor** can't map per-container cgroups and the
+**rabbitmq prometheus plugin** is in aggregated mode (no per-queue labels), so
+per-container CPU/mem came from `docker stats` and per-queue depth from the rabbitmq
+management API (both via `loadtest/results/phase4/sample.sh`). Memory was never the
+limit (≥2.8 GiB free throughout).
+
+### Phase 5 status — Analysis & report (DONE 2026-06-26)
+
+Phase 5 delivered `EVALUATION_REPORT.md` at the repo root, written in Vietnamese
+from the completed Phase 4 dataset in `loadtest/results/phase4/`. No new load
+tests were run for Phase 5; it is an analysis/reporting pass over the staged,
+breakpoint, and knob before/after data.
+
+Report contents:
+
+- Baseline SUT definition: dockerized backend through `api-gateway`; host-run
+  Vite frontends and real VNPay are explicitly out of scope; README architecture
+  diagram reused.
+- Phase 0 tuned defaults in force: `RABBITMQ_PREFETCH=16`,
+  `OUTBOX_POLL_INTERVAL_MS=500`, `DB_CONNECTION_LIMIT=20`,
+  `ORDERS_PAGE_DEFAULT/MAX=20/100`, and `PAYMENT_FAKE_MODE=false` by default.
+- Phase 2 seed shape and the two load-test bypass ADRs:
+  `docs/adr/0001-loadtest-auth-via-self-signed-dev-tokens.md` and
+  `docs/adr/0002-payment-fake-mode-for-load-testing.md`, including their security
+  caveats.
+- Phase 1 → Phase 5 narrative, staged/breakpoint/knob tables, SLO pass/fail,
+  bottleneck analysis, environment caveats, and copy-pasteable reproduction
+  runbook.
+
+Headline conclusion: the current bottleneck is the single-process `api-gateway`
+edge proxy, not RabbitMQ/async consumers or Postgres. Capacity is clean to ~200 VUs
+and roughly clean to ~320 VUs in the breakpoint run; knee is ~380–435 VUs /
+~540 RPS on the co-located 16-core / 7.6 GiB WSL2 host. The async path is healthy
+(`async_lag` p95 ~520–560ms, business queues ready peak 0). `restaurant_db` pool
+pressure is secondary under browse-heavy load.
+
+Recommendations captured in the report: scale `api-gateway` first; rerun with a
+dedicated load-generator host; monitor/tune `restaurant-service` and
+`restaurant_db` after the edge bottleneck is removed; keep the tuned async knobs;
+run the deferred `order-service x2` horizontal-scaling experiment only after the
+gateway no longer masks downstream limits.

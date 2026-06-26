@@ -1,4 +1,5 @@
 import { Logger, ValidationPipe } from '@nestjs/common';
+import { createHttpMetricsMiddleware, MetricsService } from '@food-delivery/observability';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { type MicroserviceOptions, Transport } from '@nestjs/microservices';
@@ -12,7 +13,7 @@ async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
 
   app.enableShutdownHooks();
-  app.setGlobalPrefix('api/v1', { exclude: ['health'] });
+  app.setGlobalPrefix('api/v1', { exclude: ['health', 'metrics'] });
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
@@ -21,6 +22,7 @@ async function bootstrap(): Promise<void> {
     }),
   );
   app.useGlobalFilters(new PrismaExceptionFilter());
+  app.use(createHttpMetricsMiddleware(app.get(MetricsService)));
 
   const config = app.get(ConfigService);
   app.connectMicroservice<MicroserviceOptions>({

@@ -1,0 +1,157 @@
+{
+  "label": "staged-L500",
+  "start": 1782479556,
+  "end": 1782479697,
+  "window_s": 141,
+  "k6": {
+    "vus_max": 500.0,
+    "rps": 682.7167878288765,
+    "error_rate": 0.28894185923425225,
+    "iters_per_s": 212.49135577797998,
+    "async_lag_p95_ms": 529.4,
+    "async_lag_p99_ms": 1983.3314814814787,
+    "async_lag_max_ms": 3642.0,
+    "orders_appeared_rate": 19.770483131538732,
+    "orders_timeout_rate": null,
+    "payments_faked_rate": 9.782033958051818,
+    "endpoints": {
+      "GET /restaurants": {
+        "p90_ms": 121.09288328888891,
+        "p95_ms": 172.59866093518514,
+        "p99_ms": 265.2101112881481,
+        "p95_worst_ms": 198.09932419999987,
+        "rps": 210.3438277962721
+      },
+      "GET /restaurants/{id}/menus": {
+        "p90_ms": 114.6828631851852,
+        "p95_ms": 165.69766858888877,
+        "p99_ms": 258.1559106607407,
+        "p95_worst_ms": 190.1194135,
+        "rps": 210.54879512165223
+      },
+      "DELETE /cart": {
+        "p90_ms": 104.72821952962965,
+        "p95_ms": 155.5423377092592,
+        "p99_ms": 249.7354862407407,
+        "p95_worst_ms": 176.8890505,
+        "rps": 83.75146231152294
+      },
+      "POST /cart/items": {
+        "p90_ms": 169.40139916956522,
+        "p95_ms": 211.17042378913038,
+        "p99_ms": 304.802479043913,
+        "p95_worst_ms": 249.17239440000003,
+        "rps": 83.70856580068093
+      },
+      "POST /cart/checkout": {
+        "p90_ms": 135.34532621304348,
+        "p95_ms": 171.78602097391297,
+        "p99_ms": 274.131910713913,
+        "p95_worst_ms": 225.54980999999984,
+        "rps": 31.37775749631125
+      },
+      "GET /orders": {
+        "p90_ms": 92.55509851481486,
+        "p95_ms": 153.8973336222222,
+        "p99_ms": 247.00688277592607,
+        "p95_worst_ms": 177.66884100000004,
+        "rps": 53.22106407881972
+      },
+      "POST /payments/fake-complete": {
+        "p90_ms": 117.4021063777778,
+        "p95_ms": 163.0842109981481,
+        "p99_ms": 250.9053362803703,
+        "p95_worst_ms": 184.59903585,
+        "rps": 9.765315223617263
+      },
+      "GET /users/me": {
+        "p90_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "p95_worst_ms": null,
+        "rps": null
+      }
+    }
+  },
+  "red": {
+    "api-gateway": {
+      "rps": 496.074918803979,
+      "error_rate": 0.0,
+      "p95_ms": 50.30932896890337,
+      "p99_ms": 94.90638297872329
+    },
+    "cart-service": {
+      "rps": 143.012268685793,
+      "error_rate": 0.0,
+      "p95_ms": 24.909358540203186,
+      "p99_ms": 46.72422199742045
+    },
+    "chat-service": {
+      "rps": 0.06553938917289291,
+      "error_rate": 0.0,
+      "p95_ms": 8.875,
+      "p99_ms": 9.774999999999999
+    },
+    "order-service": {
+      "rps": 42.54016716796906,
+      "error_rate": 0.0,
+      "p95_ms": 23.965508559919435,
+      "p99_ms": 31.940140845070236
+    },
+    "payment-service": {
+      "rps": 18.99185855143386,
+      "error_rate": 0.0,
+      "p95_ms": 9.756626506024098,
+      "p99_ms": 21.020689655172447
+    },
+    "restaurant-service": {
+      "rps": 353.9800938626522,
+      "error_rate": 0.0,
+      "p95_ms": 38.973884842967664,
+      "p99_ms": 49.63364815657714
+    },
+    "user-profile-service": {
+      "rps": 0.06553938917289291,
+      "error_rate": 0.0,
+      "p95_ms": 4.75,
+      "p99_ms": 4.95
+    }
+  },
+  "pg": {
+    "conns_avg": {
+      "user_profile_db": 5.666666666666667,
+      "restaurant_db": 21.629629629629626,
+      "order_db": 14.423076923076923,
+      "chat_db": 2.5384615384615383
+    },
+    "conns_peak": {
+      "user_profile_db": 6.0,
+      "restaurant_db": 22.0,
+      "order_db": 14.0,
+      "chat_db": 3.0
+    },
+    "active_peak": {
+      "user_profile_db": 2.0,
+      "restaurant_db": 3.0,
+      "order_db": 3.0,
+      "chat_db": 2.0
+    },
+    "locks_peak": {
+      "user_profile_db": 1.0,
+      "restaurant_db": 3.0,
+      "order_db": 25.0,
+      "chat_db": 2.0
+    }
+  },
+  "rabbitmq": {
+    "ready_peak": 1.0,
+    "unacked_peak": 4.0,
+    "deliver_rate": 58.184413276823825,
+    "publish_rate": 58.184413276823825
+  },
+  "host": {
+    "cpu_busy_pct": 73.3,
+    "mem_avail_min_mib": 2811.4,
+    "load1_max": 19.42
+  }
+}

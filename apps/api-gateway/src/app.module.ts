@@ -4,6 +4,7 @@ import {
   type NestModule,
   RequestMethod,
 } from '@nestjs/common';
+import { ObservabilityModule } from '@food-delivery/observability';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { JwtAuthMiddleware } from './common/middleware/jwt-auth.middleware';
@@ -38,6 +39,7 @@ const WRITE_METHODS = [
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    ObservabilityModule.forRoot({ serviceName: 'api-gateway' }),
     JwtModule.registerAsync({
       global: true,
       inject: [ConfigService],

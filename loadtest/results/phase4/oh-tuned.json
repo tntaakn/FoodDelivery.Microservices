@@ -1,0 +1,157 @@
+{
+  "label": "oh-tuned",
+  "start": 1782481021,
+  "end": 1782481120,
+  "window_s": 99,
+  "k6": {
+    "vus_max": null,
+    "rps": null,
+    "error_rate": null,
+    "iters_per_s": null,
+    "async_lag_p95_ms": null,
+    "async_lag_p99_ms": null,
+    "async_lag_max_ms": null,
+    "orders_appeared_rate": null,
+    "orders_timeout_rate": null,
+    "payments_faked_rate": null,
+    "endpoints": {
+      "GET /restaurants": {
+        "p90_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "p95_worst_ms": null,
+        "rps": null
+      },
+      "GET /restaurants/{id}/menus": {
+        "p90_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "p95_worst_ms": null,
+        "rps": null
+      },
+      "DELETE /cart": {
+        "p90_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "p95_worst_ms": null,
+        "rps": null
+      },
+      "POST /cart/items": {
+        "p90_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "p95_worst_ms": null,
+        "rps": null
+      },
+      "POST /cart/checkout": {
+        "p90_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "p95_worst_ms": null,
+        "rps": null
+      },
+      "GET /orders": {
+        "p90_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "p95_worst_ms": null,
+        "rps": null
+      },
+      "POST /payments/fake-complete": {
+        "p90_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "p95_worst_ms": null,
+        "rps": null
+      },
+      "GET /users/me": {
+        "p90_ms": null,
+        "p95_ms": null,
+        "p99_ms": null,
+        "p95_worst_ms": null,
+        "rps": null
+      }
+    }
+  },
+  "red": {
+    "api-gateway": {
+      "rps": 164.61375572631115,
+      "error_rate": 0.0,
+      "p95_ms": 49.329664517428974,
+      "p99_ms": 86.1247504990023
+    },
+    "cart-service": {
+      "rps": 0.06637682121403204,
+      "error_rate": 0.0,
+      "p95_ms": 4.750000000000001,
+      "p99_ms": 4.95
+    },
+    "chat-service": {
+      "rps": 0.06290033442011132,
+      "error_rate": 0.0,
+      "p95_ms": 4.75,
+      "p99_ms": 4.95
+    },
+    "order-service": {
+      "rps": 163.6585087286823,
+      "error_rate": 0.0,
+      "p95_ms": 49.09514626381293,
+      "p99_ms": 126.30871689269053
+    },
+    "payment-service": {
+      "rps": 0.06289769689599865,
+      "error_rate": 0.0,
+      "p95_ms": 4.75,
+      "p99_ms": 4.95
+    },
+    "restaurant-service": {
+      "rps": 0.06289835625628984,
+      "error_rate": 0.0,
+      "p95_ms": 4.75,
+      "p99_ms": 4.95
+    },
+    "user-profile-service": {
+      "rps": 0.06289835625628984,
+      "error_rate": 0.0,
+      "p95_ms": 4.75,
+      "p99_ms": 4.95
+    }
+  },
+  "pg": {
+    "conns_avg": {
+      "user_profile_db": 3.6842105263157894,
+      "restaurant_db": 2.7222222222222223,
+      "order_db": 21.63157894736842,
+      "chat_db": 2.5789473684210527
+    },
+    "conns_peak": {
+      "user_profile_db": 4.0,
+      "restaurant_db": 3.0,
+      "order_db": 22.0,
+      "chat_db": 3.0
+    },
+    "active_peak": {
+      "user_profile_db": 2.0,
+      "restaurant_db": 2.0,
+      "order_db": 11.0,
+      "chat_db": 2.0
+    },
+    "locks_peak": {
+      "user_profile_db": 1.0,
+      "restaurant_db": 1.0,
+      "order_db": 32.0,
+      "chat_db": 2.0
+    }
+  },
+  "rabbitmq": {
+    "ready_peak": 1.0,
+    "unacked_peak": 0.0,
+    "deliver_rate": 0.0,
+    "publish_rate": 0.0
+  },
+  "host": {
+    "cpu_busy_pct": 43.7,
+    "mem_avail_min_mib": 3426.1,
+    "load1_max": 6.53
+  }
+}

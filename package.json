@@ -16,7 +16,8 @@
     "docker:down": "docker compose down",
     "docker:logs": "docker compose logs -f",
     "docker:ps": "docker compose ps",
-    "docker:reset": "docker compose down -v"
+    "docker:reset": "docker compose down -v",
+    "db:seed:all": "bash seed/seed-all.sh"
   },
   "devDependencies": {
     "turbo": "^2.3.3"

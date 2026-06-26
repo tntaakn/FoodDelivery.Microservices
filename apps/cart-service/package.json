@@ -11,6 +11,7 @@
     "lint": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@food-delivery/observability": "workspace:*",
     "@food-delivery/shared-events": "workspace:*",
     "@food-delivery/shared-messaging": "workspace:*",
     "@food-delivery/shared-types": "workspace:*",

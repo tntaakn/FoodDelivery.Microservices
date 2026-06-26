@@ -1,0 +1,7 @@
+{
+  "name": "@food-delivery/loadtest-seed",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Deterministic, framework-free dataset generator shared by the per-service load-test seeders. Plain CommonJS (node:crypto only) so each service container can require it by relative path without a dependency edge.",
+  "main": "src/dataset.js"
+}

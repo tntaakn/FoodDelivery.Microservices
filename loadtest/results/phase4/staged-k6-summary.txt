@@ -1,0 +1,67 @@
+  █ THRESHOLDS 
+
+    async_lag
+    ✓ 'p(95)<5000' p(95)=547ms
+
+    http_req_duration{name:GET /orders}
+    ✓ 'p(95)<800' p(95)=178.21ms
+
+    http_req_duration{name:GET /restaurants}
+    ✓ 'p(95)<800' p(95)=194.5ms
+
+    http_req_duration{name:GET /restaurants/{id}/menus}
+    ✓ 'p(95)<800' p(95)=187.61ms
+
+    http_req_duration{name:POST /cart/checkout}
+    ✓ 'p(95)<1500' p(95)=182.33ms
+
+    http_req_duration{name:POST /cart/items}
+    ✓ 'p(95)<1500' p(95)=188.3ms
+
+    http_req_failed
+    ✗ 'rate<0.01' rate=15.73%
+
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 319062 357.882172/s
+    checks_succeeded...: 83.61% 266774 out of 319062
+    checks_failed......: 16.38% 52288 out of 319062
+
+    ✓ setup: restaurants 200
+    ✓ setup: catalog has items
+    ✗ restaurants 200
+      ↳  83% — ✓ 84664 / ✗ 16339
+    ✗ menus 200
+      ↳  83% — ✓ 84169 / ✗ 16834
+    ✗ clear-cart 204
+      ↳  84% — ✓ 33957 / ✗ 6403
+    ✗ add-to-cart 200
+      ↳  82% — ✓ 33254 / ✗ 7106
+    ✗ checkout 202
+      ↳  79% — ✓ 12034 / ✗ 3161
+    ✓ fake-complete 2xx or 404
+    ✗ orders 200
+      ↳  83% — ✓ 12750 / ✗ 2445
+
+    CUSTOM
+    async_lag................................: avg=296.46ms min=4ms      med=163ms   max=3.64s p(90)=523ms    p(95)=547ms   
+    async_lag_polls..........................: avg=1.43186  min=1        med=1       max=5     p(90)=2        p(95)=2       
+    checkout_initiated.......................: 12034  13.498173/s
+    orders_appeared..........................: 12034  13.498173/s
+    payments_fake_completed..................: 5944   6.667205/s
+
+    HTTP
+    http_req_duration........................: avg=47.24ms  min=0s       med=8.14ms  max=2.21s p(90)=141.29ms p(95)=187.26ms
+      { expected_response:true }.............: avg=55.7ms   min=1.34ms   med=12.09ms max=2.21s p(90)=151.83ms p(95)=198.62ms
+      { name:GET /orders }...................: avg=44.5ms   min=0s       med=9.5ms   max=2.19s p(90)=134.21ms p(95)=178.21ms
+      { name:GET /restaurants }..............: avg=49.86ms  min=0s       med=8.22ms  max=2.19s p(90)=147.55ms p(95)=194.5ms 
+      { name:GET /restaurants/{id}/menus }...: avg=46.51ms  min=0s       med=6.46ms  max=2.21s p(90)=141.17ms p(95)=187.61ms
+      { name:POST /cart/checkout }...........: avg=47.08ms  min=0s       med=10.39ms max=2.18s p(90)=138.02ms p(95)=182.33ms
+      { name:POST /cart/items }..............: avg=48.75ms  min=0s       med=10.18ms max=2.19s p(90)=142.87ms p(95)=188.3ms 
+    http_req_failed..........................: 15.73% 52924 out of 336332
+    http_reqs................................: 336332 377.253407/s
+
+    EXECUTION
+    iteration_duration.......................: avg=2.14s    min=507.26ms med=1.8s    max=8.27s p(90)=4.02s    p(95)=4.69s   
+    iterations...............................: 101003 113.292003/s
