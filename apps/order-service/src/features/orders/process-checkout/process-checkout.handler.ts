@@ -6,22 +6,22 @@ import { OrderStatus, PaymentMethod } from '@food-delivery/shared-types';
 import { Order } from '../../../domain/order/order.entity';
 import { OrderRepository } from '../../../domain/order/order.repository';
 import { PaymentClient } from '../../../domain/payment/payment.client';
-import { OrderProfileEventPublisher } from '../../../infrastructure/messaging/order-profile-event.publisher';
-import { toOrderCreatedEvent } from '../order-profile-events';
+import { OrderOutboxFactory } from '../../../infrastructure/messaging/order-outbox.factory';
 import { ProcessCheckoutCommand } from './process-checkout.command';
 
 /**
- * Heart of Giai đoạn 5 — the idempotent consumer of CartCheckoutEvent.
+ * Heart of the checkout consumer — idempotent creation of an Order from a
+ * CartCheckoutEvent.
  *
  * Two layers of dedup, so a RabbitMQ redelivery can NEVER create a 2nd order:
  *  1. Fast path: skip if the eventId is already in the ProcessedEvent ledger.
- *  2. Race-proof path: `createForEvent` writes the order AND the ledger row in
- *     one DB transaction; a concurrent duplicate collides on a unique constraint
- *     (eventId PK or cartId UNIQUE) and rolls back rather than double-inserting.
+ *  2. Race-proof path: `createForEvent` writes the order, the ledger row, AND the
+ *     `order.created` outbox row in ONE transaction; a concurrent duplicate
+ *     collides on a unique constraint and the whole transaction rolls back.
  *
- * Validation lives in the Order domain (`createFromCheckout`): a malformed event
- * throws a DomainError, which the consuming controller treats as a poison message
- * (it can never succeed, so it's dropped — not requeued forever).
+ * The integration event is no longer published best-effort here — it is enqueued
+ * to the outbox atomically with the order, and the relay publishes it with
+ * confirms. That closes the dual-write gap (order persisted but event lost).
  */
 @CommandHandler(ProcessCheckoutCommand)
 export class ProcessCheckoutHandler
@@ -32,7 +32,7 @@ export class ProcessCheckoutHandler
   constructor(
     private readonly orders: OrderRepository,
     private readonly payments: PaymentClient,
-    private readonly profileEvents: OrderProfileEventPublisher,
+    private readonly outbox: OrderOutboxFactory,
   ) {}
 
   async execute(command: ProcessCheckoutCommand): Promise<void> {
@@ -71,20 +71,18 @@ export class ProcessCheckoutHandler
       order.attachPaymentUrl(paymentUrl);
     }
 
-    // (2) Atomic create-order + mark-processed. P2002 on a concurrent duplicate
-    // is swallowed inside the repo and reported as created:false.
-    const { created } = await this.orders.createForEvent(order, {
-      eventId: event.eventId,
-      eventName: EVENT_PATTERNS.CART_CHECKOUT,
-    });
+    // (2) Atomic create-order + mark-processed + enqueue order.created. P2002 on a
+    // concurrent duplicate is swallowed inside the repo and reported as created:false.
+    const { created } = await this.orders.createForEvent(
+      order,
+      { eventId: event.eventId, eventName: EVENT_PATTERNS.CART_CHECKOUT },
+      [this.outbox.orderCreated(order)],
+    );
 
     if (created) {
       this.logger.log(
         `Đã tạo đơn ${order.id} từ cart ${event.cartId} cho khách ${event.customerId} ` +
           `(${order.items.length} món, tổng ${order.totalMinor} VND, ${order.paymentMethod}).`,
-      );
-      await this.profileEvents.publishOrderCreated(
-        toOrderCreatedEvent(order, randomUUID(), new Date().toISOString()),
       );
     } else {
       this.logger.warn(

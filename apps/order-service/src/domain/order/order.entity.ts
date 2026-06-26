@@ -16,6 +16,14 @@ export interface OrderProps {
   paymentUrl: string | null;
   items: OrderItem[];
   totalMinor: number;
+  /** Delivery state — now part of the aggregate, not a side table mutated raw. */
+  assignedShipperId: string | null;
+  assignedShipperName: string | null;
+  restaurantHandoffConfirmedAt: Date | null;
+  shipperPickupConfirmedAt: Date | null;
+  /** Optimistic-concurrency token (matched + incremented on every save). */
+  version: number;
+  createdAt: Date;
 }
 
 /**
@@ -33,12 +41,16 @@ const ALLOWED_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {
 
 /**
  * Order aggregate root. A placed order is a historical record: its lines and the
- * money on them are frozen at checkout. The only thing that mutates afterwards is
- * its `status`, and only along the lifecycle the state machine permits.
+ * money on them are frozen at checkout. What mutates afterwards is its `status`
+ * AND its delivery state (assigned shipper + the two-sided pickup handoff), all
+ * along the lifecycle the state machine permits.
  *
- * Pure TypeScript: no Prisma, no NestJS. Invariants (the total equals the sum of
- * the lines; status transitions are legal) are enforced INSIDE here and cannot be
- * bypassed by a handler or repository.
+ * Pure TypeScript: no Prisma, no NestJS. Every invariant — total = sum of lines,
+ * legal status transitions, "both sides confirm before DELIVERING", "one shipper
+ * per order" — is enforced INSIDE here and cannot be bypassed by a handler or a
+ * raw `updateMany`. (Before this, the shipper/handoff fields lived only in the
+ * Prisma schema and were mutated around the domain — the split-brain the report
+ * flagged. They are now owned by the aggregate.)
  */
 export class Order {
   private constructor(private props: OrderProps) {}
@@ -97,6 +109,12 @@ export class Order {
       paymentUrl: null,
       items,
       totalMinor,
+      assignedShipperId: null,
+      assignedShipperName: null,
+      restaurantHandoffConfirmedAt: null,
+      shipperPickupConfirmedAt: null,
+      version: 0,
+      createdAt: new Date(),
     });
   }
 
@@ -122,12 +140,81 @@ export class Order {
     this.props.status = next;
   }
 
+  /** Compensating transaction: cancel a non-terminal order (e.g. VNPay timeout). */
+  cancel(): void {
+    this.changeStatus(OrderStatus.CANCELLED);
+  }
+
   attachPaymentUrl(url: string): void {
     const trimmed = (url ?? '').trim();
     if (trimmed.length === 0) {
       throw new InvariantViolationError('Đường dẫn thanh toán không được rỗng.');
     }
     this.props.paymentUrl = trimmed;
+  }
+
+  /**
+   * A shipper claims this order. Enforces "one shipper per order" and "only a
+   * COOKING/preparing order can be claimed". Concurrency between two shippers is
+   * resolved at save time by the optimistic `version` check.
+   */
+  assignShipper(shipperId: string, shipperName: string | null): void {
+    if (this.props.status !== OrderStatus.COOKING) {
+      throw new IllegalStateTransitionError(
+        'Đơn chưa ở trạng thái đang chuẩn bị để nhận giao.',
+      );
+    }
+    if (this.props.assignedShipperId !== null) {
+      throw new IllegalStateTransitionError('Đơn đã được tài xế khác nhận.');
+    }
+    const id = Order.assertId(shipperId, 'shipperId');
+    this.props.assignedShipperId = id;
+    const trimmed = (shipperName ?? '').trim();
+    this.props.assignedShipperName = trimmed.length > 0 ? trimmed : id;
+  }
+
+  /** Restaurant side of the pickup handoff. Promotes to DELIVERING once both sides confirm. */
+  confirmRestaurantHandoff(now: Date): void {
+    this.assertHandoffPreconditions();
+    if (this.props.restaurantHandoffConfirmedAt === null) {
+      this.props.restaurantHandoffConfirmedAt = now;
+    }
+    this.promoteIfHandoffComplete();
+  }
+
+  /** Shipper side of the pickup handoff. Promotes to DELIVERING once both sides confirm. */
+  confirmShipperPickup(now: Date): void {
+    this.assertHandoffPreconditions();
+    if (this.props.shipperPickupConfirmedAt === null) {
+      this.props.shipperPickupConfirmedAt = now;
+    }
+    this.promoteIfHandoffComplete();
+  }
+
+  private assertHandoffPreconditions(): void {
+    if (this.props.status !== OrderStatus.COOKING) {
+      throw new IllegalStateTransitionError(
+        'Chỉ xác nhận bàn giao khi đơn đang chuẩn bị.',
+      );
+    }
+    if (this.props.assignedShipperId === null) {
+      throw new IllegalStateTransitionError('Chưa có tài xế nhận đơn.');
+    }
+  }
+
+  private promoteIfHandoffComplete(): void {
+    if (
+      this.props.status === OrderStatus.COOKING &&
+      this.props.restaurantHandoffConfirmedAt !== null &&
+      this.props.shipperPickupConfirmedAt !== null
+    ) {
+      this.props.status = OrderStatus.DELIVERING;
+    }
+  }
+
+  /** True if `userId` is the shipper assigned to this order (delivery ownership). */
+  isAssignedShipper(userId: string): boolean {
+    return this.props.assignedShipperId !== null && this.props.assignedShipperId === userId;
   }
 
   get id(): string {
@@ -159,6 +246,24 @@ export class Order {
   }
   get items(): readonly OrderItem[] {
     return this.props.items;
+  }
+  get assignedShipperId(): string | null {
+    return this.props.assignedShipperId;
+  }
+  get assignedShipperName(): string | null {
+    return this.props.assignedShipperName;
+  }
+  get restaurantHandoffConfirmedAt(): Date | null {
+    return this.props.restaurantHandoffConfirmedAt;
+  }
+  get shipperPickupConfirmedAt(): Date | null {
+    return this.props.shipperPickupConfirmedAt;
+  }
+  get version(): number {
+    return this.props.version;
+  }
+  get createdAt(): Date {
+    return this.props.createdAt;
   }
 
   private static assertId(value: string, field: string): string {

@@ -1,52 +1,34 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ClientProxyFactory, Transport } from '@nestjs/microservices';
-import {
-  ORDER_CHAT_EVENT_CLIENT,
-  ORDER_PROFILE_EVENT_CLIENT,
-} from './messaging.constants';
-import { OrderChatEventPublisher } from './order-chat-event.publisher';
-import { OrderProfileEventPublisher } from './order-profile-event.publisher';
+import { OrderOutboxFactory } from './order-outbox.factory';
+import { OutboxRelay } from './outbox-relay';
+import { RABBIT_CONSUMER_QUEUES, RabbitGateway } from './rabbit.gateway';
 
+/**
+ * Messaging infrastructure for order-service:
+ *  - `RabbitGateway` — confirm-channel publisher + dead-letter/retry topology for
+ *    the queues order-service CONSUMES (cart.checkout, payment.completed).
+ *  - `OutboxRelay` — background worker that publishes the transactional outbox.
+ *  - `OrderOutboxFactory` — builds the outbox rows handlers enqueue.
+ *
+ * The old per-target `ClientProxy` publishers are gone: order-service no longer
+ * publishes best-effort after commit — it writes to the outbox in the same
+ * transaction and the relay does the confirmed publish.
+ */
 @Module({
   providers: [
     {
-      provide: ORDER_CHAT_EVENT_CLIENT,
+      provide: RABBIT_CONSUMER_QUEUES,
       inject: [ConfigService],
-      useFactory: (config: ConfigService) =>
-        ClientProxyFactory.create({
-          transport: Transport.RMQ,
-          options: {
-            urls: [config.getOrThrow<string>('RABBITMQ_URL')],
-            queue: config.get<string>(
-              'RABBITMQ_CHAT_LIFECYCLE_QUEUE',
-              'chat_lifecycle_queue',
-            ),
-            queueOptions: { durable: true },
-            persistent: true,
-          },
-        }),
+      useFactory: (config: ConfigService): string[] => [
+        config.get<string>('RABBITMQ_CART_CHECKOUT_QUEUE', 'cart_checkout_queue'),
+        config.get<string>('RABBITMQ_PAYMENT_COMPLETED_QUEUE', 'payment_completed_queue'),
+      ],
     },
-    {
-      provide: ORDER_PROFILE_EVENT_CLIENT,
-      inject: [ConfigService],
-      useFactory: (config: ConfigService) =>
-        ClientProxyFactory.create({
-          transport: Transport.RMQ,
-          options: {
-            urls: [config.getOrThrow<string>('RABBITMQ_URL')],
-            queue: config.get<string>(
-              'RABBITMQ_USER_PROFILE_QUEUE',
-              'user_profile_queue',
-            ),
-            queueOptions: { durable: true },
-            persistent: true,
-          },
-        }),
-    },
-    OrderChatEventPublisher,
-    OrderProfileEventPublisher,
+    RabbitGateway,
+    OrderOutboxFactory,
+    OutboxRelay,
   ],
-  exports: [OrderChatEventPublisher, OrderProfileEventPublisher],
+  exports: [RabbitGateway, OrderOutboxFactory],
 })
 export class MessagingModule {}

@@ -325,6 +325,114 @@ The committed `.env.example` files document local API settings. Compose injects
 Docker-mode environment variables directly and does not rely on local `.env`
 files.
 
+## 2026-06-26 Reliability, Saga, Outbox, DDD & Ownership Pass
+
+This pass closed the major reliability/architecture gaps the REPORT flagged. All
+six backend services + the gateway lint clean (`pnpm lint`), and the web app
+builds.
+
+### New shared package: `@food-delivery/shared-messaging`
+
+Framework-free, loaded as raw `.ts` at runtime like `shared-events` (so: no real
+`enum`s, no constructor parameter properties, no third-party runtime imports).
+It is the single source of truth BOTH the publisher/relay and the consumer agree
+on:
+
+- `rmqEnvelope(pattern, data)` — the exact `{ pattern, data }` wire shape a NestJS
+  `@EventPattern` consumer expects, so the hand-rolled outbox relay and Nest RMQ
+  consumers interoperate byte-for-byte.
+- `OutboxMessageInput` — the row a service appends to its Outbox table.
+- Dead-letter/retry topology: `dlqName(q)`, `retryQueueName(q, ttlMs)`,
+  `RETRY_BACKOFFS_MS = [10s, 30s, 120s]`, `backoffMsForAttempt`,
+  `MAX_DELIVERY_ATTEMPTS = 5`, `ATTEMPTS_HEADER = x-attempts`.
+
+### 1. Transactional Outbox (order-service, restaurant-service)
+
+- New `OutboxMessage` table + `OutboxStatus` enum in `order_db` and
+  `restaurant_db` (migrations `20260626090000_*`).
+- A business change and the integration event(s) it emits are written in ONE
+  Prisma `$transaction` — no more best-effort publish after commit (the
+  dual-write hazard). `order-service` writes `order.created` /
+  `order.status.changed` / `delivery.assigned` / `order.closed`;
+  `restaurant-service` writes `menu.item.updated`.
+- An `OutboxRelay` background worker (interval poll, non-reentrant) drains PENDING
+  rows, publishes each with PUBLISHER CONFIRMS, and only then marks it PUBLISHED.
+  Publish failures back off (`availableAt`) up to `OUTBOX_MAX_ATTEMPTS` (default
+  10), then park as `FAILED`. The `eventId` is stable across re-publishes, so a
+  redelivery is deduped by the consumer (effectively-once).
+
+### 2. Saga compensation — VNPay PENDING timeout
+
+- `expire-pending-payments` slice in order-service: a worker
+  (`ORDER_PAYMENT_SWEEP_INTERVAL_MS`, default 60s) cancels orders left `PENDING`
+  longer than `ORDER_PAYMENT_TIMEOUT_MS` (default 600000 = 10 min) through the
+  aggregate (`order.cancel()`), emitting `order.status.changed` (→ user-profile
+  reverts snapshot) and `order.closed` (→ chat closes conversations) via the
+  outbox. Concurrency-safe: a real `payment.completed` racing the sweep wins the
+  optimistic-version CAS, so a paid order is never wrongly cancelled.
+- `VNPAY_EXPIRE_MINUTES` lowered 15 → 10 so the VNPay payment URL expires when the
+  cancel sweep fires (a late payment is rejected by VNPay rather than racing).
+
+### 3. Message-broker reliability (all producers + consumers)
+
+- **Publisher Confirms** everywhere via `RabbitGateway` (a per-service compiled
+  wrapper over `amqp-connection-manager`'s confirm channel): the outbox relays,
+  plus cart-service (`cart.checkout`) and payment-service (`payment.completed`)
+  which were switched OFF Nest's non-confirm `ClientProxy`.
+- **Dead-letter queues + delayed-retry**: every consumer routes failures through
+  `consumeWithRetry`. Transient faults are re-published to a backoff
+  `<queue>.retry.<ttl>ms` delay queue (which dead-letters back into the main
+  queue after the TTL) up to `MAX_DELIVERY_ATTEMPTS`; poison messages and
+  retry-exhausted messages are parked in `<queue>.dlq`. No more tight
+  `nack(requeue=true)` loops, no more silent drops. This adds queues but does NOT
+  change the existing main-queue arguments, so no broker reset is required for it.
+
+### 4. Domain integrity & ownership
+
+- The `Order` aggregate now OWNS `assignedShipperId/Name`,
+  `restaurantHandoffConfirmedAt`, `shipperPickupConfirmedAt`, plus a `version`
+  optimistic-lock column. New domain methods: `assignShipper`,
+  `confirmRestaurantHandoff`, `confirmShipperPickup` (promotes to DELIVERING when
+  both confirm), `cancel`. The old raw `updateMany`/`$transaction` paths in
+  `assign-delivery` and `update-status` are gone; `repository.save` does a
+  version-checked update (the loser of a race gets 409) + the outbox write.
+- **Resource ownership** (`order-authorization.ts`, `chat-access.ts`): a
+  `restaurant` user may act on an order/conversation only when its restaurant
+  matches the trusted `x-restaurant-id`; a `shipper` only when it is the assigned
+  shipper; admin overrides; customers stay owner-scoped. This replaces the coarse
+  "any restaurant/shipper role" checks.
+- Ownership source: Keycloak user attribute `restaurantId` → token claim
+  `restaurant_id` (protocol mapper on client `food-delivery-web`) → gateway
+  extracts it and injects the trusted `x-restaurant-id` header (stripping any
+  client-sent copy). Seed user `pho1979` is mapped to restaurant
+  `d1beac85-5329-47db-9029-ced5cb32d868` (Pho 1979).
+- **`MenuItemUpdatedEvent` wired**: restaurant-service emits it (transactionally)
+  on price/availability change; cart-service is now a HYBRID app consuming
+  `menu_item_updated_queue`. `Cart.applyMenuItemUpdate` drops a line that went
+  unavailable or adopts the new authoritative price for every affected cart
+  (found via a Redis `SCAN`; demo-scale, a per-item index would scale better).
+
+### Required one-time reset
+
+Because the Keycloak realm gained the `restaurant_id` mapper + the `pho1979`
+attribute, and the Prisma schemas gained new migrations, apply with:
+
+```bash
+docker compose down -v && docker compose up -d --build
+```
+
+(Existing Keycloak volumes do NOT re-import a changed realm; the new DB
+migrations are applied by each image's `prisma migrate deploy` on boot.)
+
+### New env (docker-compose.yml)
+
+- order-service: `OUTBOX_POLL_INTERVAL_MS`, `ORDER_PAYMENT_TIMEOUT_MS=600000`,
+  `ORDER_PAYMENT_SWEEP_INTERVAL_MS=60000`.
+- restaurant-service: `RABBITMQ_MENU_ITEM_UPDATED_QUEUE`,
+  `RABBITMQ_PUBLISH_TIMEOUT_MS`, `OUTBOX_POLL_INTERVAL_MS`.
+- cart-service: `RABBITMQ_MENU_ITEM_UPDATED_QUEUE`, `RABBITMQ_PREFETCH`.
+- payment-service: `VNPAY_EXPIRE_MINUTES` now `10`.
+
 ## Backend Decisions
 
 ### API Gateway
@@ -370,7 +478,10 @@ files.
 - Menu item availability is now backend-backed:
   `PATCH /api/v1/restaurants/:restaurantId/menus/:menuId/items/:itemId/availability`
   with `{ "isAvailable": boolean }`.
-- `MenuItemUpdatedEvent` contract exists but publishing is still deferred.
+- `MenuItemUpdatedEvent` is now published (transactional outbox) when a menu
+  item's price or availability changes — see the 2026-06-26 pass. cart-service
+  consumes it. The `update-menu-price` / `update-menu-availability` handlers write
+  the item change and the event in one transaction.
 
 ### Cart Service
 
@@ -388,8 +499,12 @@ files.
   best-effort.
 - Redis and RabbitMQ failures are surfaced as clean 503 responses where possible;
   `/health` does not depend on Redis.
-- Remaining reliability hardening: publisher confirms or transactional outbox,
-  plus a stable idempotency key or atomic cart consume for double-checkout cases.
+- As of 2026-06-26 cart-service is a HYBRID app: it also CONSUMES
+  `menu.item.updated` (with DLQ/backoff retry) and revalidates affected carts.
+  Checkout now publishes with PUBLISHER CONFIRMS via `RabbitGateway` (no longer
+  the non-confirm `ClientProxy`); a confirmed publish is what gates clearing the
+  cart. A true transactional outbox doesn't apply here (Redis, no SQL tx); the
+  publish-then-clear design keeps the cart on a publish failure.
 
 ### Order Service
 
@@ -455,10 +570,15 @@ files.
   restaurant-service for board display-name enrichment, so cross-role board
   names currently fall back to short labels derived from IDs.
 - Migration `20260624170000_add_delivery_handoff_confirmations` adds the two
-  handoff timestamp columns. It was applied to the live local order DB on
-  2026-06-24 by rebuilding/recreating `order-service`.
-- Remaining hardening: dead-letter queue, retry backoff, and full role/resource
-  authorization for status updates.
+  handoff timestamp columns. Migration `20260626090000_add_version_and_outbox`
+  adds the `version` optimistic-lock column + the `OutboxMessage` table.
+- As of 2026-06-26 the shipper/handoff fields + `version` live IN the `Order`
+  aggregate (no raw `updateMany` around the domain); all four outbound events go
+  through the transactional outbox + confirmed relay; both consumers use
+  DLQ/backoff retry; status updates enforce per-order resource ownership
+  (`x-restaurant-id` for the restaurant, assigned shipper for the driver). The
+  earlier "remaining hardening" (DLQ, retry backoff, resource authorization) is
+  done. See the 2026-06-26 section above.
 
 ### Payment Service
 
@@ -674,31 +794,33 @@ when changing seeded realm users/roles/clients locally.
 
 ## Known Gaps
 
-- Keycloak local OIDC and user-profile-service are present, but production
-  identity-provider hardening and user-to-restaurant/shipper resource ownership
-  are still missing.
-- Backend authorization is still coarse: JWT roles gate the new board/assignment
-  routes, but there is no persisted restaurant ownership or shipper roster.
+- Resource ownership IS now modeled for restaurants (Keycloak `restaurantId`
+  attribute → `restaurant_id` claim → trusted `x-restaurant-id`; per-order checks
+  in order/chat) and shippers (assigned-shipper checks). Still missing: a
+  persisted shipper ROSTER (shippers are one seeded account, first-come
+  assignment) and production identity-provider hardening.
 - Reviews remain simulated in the frontend apps.
 - Chat is persisted and lifecycle-managed through chat-service but still lacks
-  WebSocket/SSE, unread counts, attachments, moderation, and order-service
-  participant verification beyond the lifecycle events.
+  WebSocket/SSE, unread counts, attachments, and moderation. Restaurant access is
+  now owner-scoped via `x-restaurant-id`; order↔conversation participant
+  cross-checking beyond lifecycle events is still not done.
 - Cross-role order board names are fallback labels from IDs until order-service
   enriches them from user-profile-service and restaurant-service.
-- User-profile order history is an event-driven read model. Publishing from
-  order-service is best-effort after order persistence; a broker outage can
-  delay profile snapshots until the action is retried or a repair job exists.
-- `apps/web` frontend apps are not dockerized yet.
+- `apps/web` frontend apps are not dockerized yet, and the frontend system
+  dashboard does not yet visualize `menu_item_updated_queue` or the new
+  DLQ/retry queues.
 - ESLint/Prettier are not configured; `lint` currently means TypeScript
   type-checking for most workspaces.
 - No automated test suite is committed yet.
-- RabbitMQ publishing still lacks publisher confirms or transactional outbox.
-- Chat lifecycle event publishing from order-service is best-effort after the
-  order state change; a broker outage can delay automatic chat open/close until
-  the action is retried or a repair job exists.
-- No DLQ/backoff strategy for sustained consumer failures.
 - Host-mode Prisma remains fragile until each service uses a separate Prisma
   generated client output directory.
+
+Resolved in the 2026-06-26 pass (see the dedicated section above): transactional
+outbox + confirmed relay (order, restaurant), publisher confirms on every
+producer, per-queue DLQ + exponential-backoff retry, VNPay-PENDING timeout saga
+compensation, the `Order` aggregate owning delivery/handoff state with optimistic
+concurrency, per-order resource ownership, and the `MenuItemUpdatedEvent`
+restaurant→cart flow.
 
 See `PLAN.md` for the feature and technology roadmap.
 

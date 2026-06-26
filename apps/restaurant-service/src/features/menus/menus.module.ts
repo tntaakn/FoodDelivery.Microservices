@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { CqrsModule } from '@nestjs/cqrs';
+import { MessagingModule } from '../../infrastructure/messaging/messaging.module';
 import { PersistenceModule } from '../../infrastructure/persistence/persistence.module';
 import { CreateMenuItemController } from './create-menu-item/create-menu-item.controller';
 import { CreateMenuItemHandler } from './create-menu-item/create-menu-item.handler';
@@ -13,7 +14,7 @@ import { UpdateMenuPriceController } from './update-menu-price/update-menu-price
 import { UpdateMenuPriceHandler } from './update-menu-price/update-menu-price.handler';
 
 @Module({
-  imports: [CqrsModule, PersistenceModule],
+  imports: [CqrsModule, PersistenceModule, MessagingModule],
   controllers: [
     CreateMenuController,
     CreateMenuItemController,

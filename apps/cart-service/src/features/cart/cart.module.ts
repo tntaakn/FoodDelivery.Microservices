@@ -5,6 +5,8 @@ import { MessagingModule } from '../../infrastructure/messaging/messaging.module
 import { PersistenceModule } from '../../infrastructure/persistence/persistence.module';
 import { AddItemToCartController } from './add-item-to-cart/add-item-to-cart.controller';
 import { AddItemToCartHandler } from './add-item-to-cart/add-item-to-cart.handler';
+import { ApplyMenuItemUpdateController } from './apply-menu-item-update/apply-menu-item-update.controller';
+import { ApplyMenuItemUpdateHandler } from './apply-menu-item-update/apply-menu-item-update.handler';
 import { CheckoutCartController } from './checkout-cart/checkout-cart.controller';
 import { CheckoutCartHandler } from './checkout-cart/checkout-cart.handler';
 import { ClearCartController } from './clear-cart/clear-cart.controller';
@@ -22,6 +24,7 @@ import { RemoveCartItemHandler } from './remove-cart-item/remove-cart-item.handl
     RemoveCartItemController,
     ClearCartController,
     CheckoutCartController,
+    ApplyMenuItemUpdateController,
   ],
   providers: [
     GetCartHandler,
@@ -29,6 +32,7 @@ import { RemoveCartItemHandler } from './remove-cart-item/remove-cart-item.handl
     RemoveCartItemHandler,
     ClearCartHandler,
     CheckoutCartHandler,
+    ApplyMenuItemUpdateHandler,
   ],
 })
 export class CartModule {}

@@ -9,6 +9,11 @@ export interface JwtUser {
   sub: string;
   email?: string;
   roles?: string[];
+  /**
+   * The restaurant this user owns/operates (Keycloak `restaurant_id` claim).
+   * Forwarded downstream as `x-restaurant-id` for restaurant resource-ownership.
+   */
+  restaurantId?: string;
   [claim: string]: unknown;
 }
 

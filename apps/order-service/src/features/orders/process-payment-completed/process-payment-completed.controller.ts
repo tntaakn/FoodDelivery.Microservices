@@ -1,69 +1,45 @@
 import { Controller, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { CommandBus } from '@nestjs/cqrs';
-import {
-  Ctx,
-  EventPattern,
-  Payload,
-  type RmqContext,
-} from '@nestjs/microservices';
-import { Prisma } from '@prisma/client';
+import { Ctx, EventPattern, Payload, type RmqContext } from '@nestjs/microservices';
 import {
   EVENT_PATTERNS,
   type PaymentCompletedEvent,
 } from '@food-delivery/shared-events';
-import { toMessage } from '../../../common/util/to-message';
+import { consumeWithRetry } from '../../../common/messaging/consume-with-retry';
+import { isTransientDbError } from '../../../common/messaging/transient-error';
+import { RabbitGateway } from '../../../infrastructure/messaging/rabbit.gateway';
 import { ProcessPaymentCompletedCommand } from './process-payment-completed.command';
 
 @Controller()
 export class ProcessPaymentCompletedController {
   private readonly logger = new Logger(ProcessPaymentCompletedController.name);
+  private readonly queue: string;
 
-  private static readonly TRANSIENT_DB_CODES = new Set<string>([
-    'P1001',
-    'P1002',
-    'P1008',
-    'P1017',
-    'P2024',
-  ]);
-
-  constructor(private readonly commandBus: CommandBus) {}
+  constructor(
+    private readonly commandBus: CommandBus,
+    private readonly rabbit: RabbitGateway,
+    config: ConfigService,
+  ) {
+    this.queue = config.get<string>(
+      'RABBITMQ_PAYMENT_COMPLETED_QUEUE',
+      'payment_completed_queue',
+    );
+  }
 
   @EventPattern(EVENT_PATTERNS.PAYMENT_COMPLETED)
   async handlePaymentCompleted(
     @Payload() event: PaymentCompletedEvent,
     @Ctx() context: RmqContext,
   ): Promise<void> {
-    const channel = context.getChannelRef();
-    const originalMsg = context.getMessage();
-
-    try {
-      await this.commandBus.execute(new ProcessPaymentCompletedCommand(event));
-      channel.ack(originalMsg);
-    } catch (error) {
-      if (this.isTransient(error)) {
-        this.logger.error(
-          `Lỗi hạ tầng khi xử lý payment.completed (orderId=${event?.orderId}), requeue: ${toMessage(error)}`,
-        );
-        channel.nack(originalMsg, false, true);
-      } else {
-        this.logger.error(
-          `Bỏ payment.completed không thể xử lý (eventId=${event?.eventId}, orderId=${event?.orderId}): ${toMessage(error)}`,
-        );
-        channel.ack(originalMsg);
-      }
-    }
-  }
-
-  private isTransient(error: unknown): boolean {
-    if (
-      error instanceof Prisma.PrismaClientInitializationError ||
-      error instanceof Prisma.PrismaClientRustPanicError
-    ) {
-      return true;
-    }
-    if (error instanceof Prisma.PrismaClientKnownRequestError) {
-      return ProcessPaymentCompletedController.TRANSIENT_DB_CODES.has(error.code);
-    }
-    return false;
+    await consumeWithRetry({
+      context,
+      queue: this.queue,
+      rabbit: this.rabbit,
+      logger: this.logger,
+      isTransient: isTransientDbError,
+      describe: () => `payment.completed orderId=${event?.orderId}`,
+      run: () => this.commandBus.execute(new ProcessPaymentCompletedCommand(event)),
+    });
   }
 }

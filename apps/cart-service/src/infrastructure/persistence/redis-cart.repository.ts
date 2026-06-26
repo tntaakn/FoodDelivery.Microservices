@@ -80,6 +80,30 @@ export class RedisCartRepository extends CartRepository {
     }
   }
 
+  async allUserIds(): Promise<string[]> {
+    const userIds: string[] = [];
+    const match = `${KEY_PREFIX}*`;
+    let cursor = '0';
+    try {
+      // Non-blocking iteration (never KEYS, which blocks Redis under load).
+      do {
+        const [next, keys] = await this.redis.scan(
+          cursor,
+          'MATCH',
+          match,
+          'COUNT',
+          200,
+        );
+        cursor = next;
+        for (const key of keys) userIds.push(key.slice(KEY_PREFIX.length));
+      } while (cursor !== '0');
+    } catch (error) {
+      this.logger.error(`Lỗi quét danh sách giỏ hàng: ${toMessage(error)}`);
+      throw new ServiceUnavailableException('Hệ thống cache đang gián đoạn.');
+    }
+    return userIds;
+  }
+
   private keyFor(userId: string): string {
     return `${KEY_PREFIX}${userId}`;
   }

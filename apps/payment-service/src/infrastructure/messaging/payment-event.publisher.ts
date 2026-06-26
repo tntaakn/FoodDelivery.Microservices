@@ -1,57 +1,36 @@
-import {
-  Inject,
-  Injectable,
-  Logger,
-  type OnApplicationShutdown,
-  type OnModuleInit,
-  ServiceUnavailableException,
-} from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ClientProxy } from '@nestjs/microservices';
 import {
   EVENT_PATTERNS,
   type PaymentCompletedEvent,
 } from '@food-delivery/shared-events';
-import { lastValueFrom, timeout } from 'rxjs';
-import { parseIntEnv } from '../../common/util/parse-int-env';
 import { toMessage } from '../../common/util/to-message';
-import { PAYMENT_EVENT_CLIENT } from './messaging.constants';
+import { RabbitGateway } from './rabbit.gateway';
 
+/**
+ * Publishes PaymentCompletedEvent WITH PUBLISHER CONFIRMS (via RabbitGateway): a
+ * successful publish means the broker durably accepted the event, not merely that
+ * it was buffered. VNPay retries its IPN, so on a publish failure we surface an
+ * error and let VNPay re-deliver — the event is never silently lost.
+ */
 @Injectable()
-export class PaymentEventPublisher implements OnModuleInit, OnApplicationShutdown {
+export class PaymentEventPublisher {
   private readonly logger = new Logger(PaymentEventPublisher.name);
-  private readonly publishTimeoutMs: number;
+  private readonly queue: string;
 
   constructor(
-    @Inject(PAYMENT_EVENT_CLIENT) private readonly client: ClientProxy,
+    private readonly rabbit: RabbitGateway,
     config: ConfigService,
   ) {
-    this.publishTimeoutMs = parseIntEnv(
-      config.get<string>('RABBITMQ_PUBLISH_TIMEOUT_MS'),
-      5000,
+    this.queue = config.get<string>(
+      'RABBITMQ_PAYMENT_COMPLETED_QUEUE',
+      'payment_completed_queue',
     );
-  }
-
-  async onModuleInit(): Promise<void> {
-    try {
-      await this.client.connect();
-      this.logger.log('Connected to RabbitMQ (payment publisher).');
-    } catch (error) {
-      this.logger.warn(`RabbitMQ chưa sẵn sàng lúc khởi động: ${toMessage(error)}`);
-    }
-  }
-
-  async onApplicationShutdown(): Promise<void> {
-    await this.client.close();
   }
 
   async publishPaymentCompleted(event: PaymentCompletedEvent): Promise<void> {
     try {
-      await lastValueFrom(
-        this.client
-          .emit(EVENT_PATTERNS.PAYMENT_COMPLETED, event)
-          .pipe(timeout(this.publishTimeoutMs)),
-      );
+      await this.rabbit.publish(this.queue, EVENT_PATTERNS.PAYMENT_COMPLETED, event);
       this.logger.log(
         `Đã phát ${EVENT_PATTERNS.PAYMENT_COMPLETED} cho đơn ${event.orderId}.`,
       );

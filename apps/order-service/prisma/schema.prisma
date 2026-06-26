@@ -44,6 +44,11 @@ model Order {
   paymentUrl  String?
   // Total stored in minor units (integer VND) to avoid floating-point money bugs.
   totalMinor   Int
+  // OPTIMISTIC CONCURRENCY token. Every aggregate save matches on the loaded
+  // version and increments it; a concurrent writer (two shippers claiming, a
+  // handoff racing the timeout sweep) loses the CAS and is told to retry. This is
+  // what lets the Order aggregate own its mutations instead of raw `updateMany`.
+  version      Int         @default(0)
   items        OrderItem[]
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
@@ -52,6 +57,8 @@ model Order {
   @@index([restaurantId])
   @@index([status])
   @@index([assignedShipperId])
+  // The timeout sweep scans PENDING orders by age.
+  @@index([status, createdAt])
 }
 
 model OrderItem {
@@ -75,4 +82,38 @@ model ProcessedEvent {
   eventId     String   @id // the CartCheckoutEvent.eventId (UUID), unique per emission
   eventName   String
   processedAt DateTime @default(now())
+}
+
+// TRANSACTIONAL OUTBOX — the fix for the dual-write hazard. Every integration
+// event order-service emits is INSERTed into this table in the SAME transaction
+// as the business change (the Order row). A background relay then reads PENDING
+// rows, publishes them to RabbitMQ WITH publisher confirms, and only then marks
+// them PUBLISHED — so the DB change and the event are atomic, and a crash between
+// the two can never lose the event (it stays PENDING and is re-published).
+model OutboxMessage {
+  id          String        @id @default(uuid())
+  // Stable per-emission id carried in the payload; downstream consumers dedupe on it.
+  eventId     String
+  // Routing key / @EventPattern value, e.g. `order.created`.
+  eventName   String
+  // Physical destination queue, e.g. `user_profile_queue`.
+  queue       String
+  // The event body, serialized as JSON; sent verbatim as the envelope `data`.
+  payload     Json
+  status      OutboxStatus  @default(PENDING)
+  // Publish-retry bookkeeping (separate from the broker-side consumer retry).
+  attempts    Int           @default(0)
+  lastError   String?
+  // The relay only picks up rows whose backoff window has elapsed.
+  availableAt DateTime      @default(now())
+  publishedAt DateTime?
+  createdAt   DateTime      @default(now())
+
+  @@index([status, availableAt])
+}
+
+enum OutboxStatus {
+  PENDING   // awaiting publish
+  PUBLISHED // confirmed by the broker
+  FAILED    // exhausted publish retries — parked for operator attention
 }

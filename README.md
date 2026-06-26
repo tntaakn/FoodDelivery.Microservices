@@ -15,11 +15,18 @@ Vite and call the local API Gateway for implemented endpoints.
 - Cart service backed by Redis, with server-authoritative item pricing from the
   restaurant service.
 - Checkout flow through RabbitMQ using `CartCheckoutEvent`.
-- Order service that consumes checkout events, creates orders idempotently, and
-  exposes owner-scoped and role-gated board APIs with shipper assignment and a
-  two-sided restaurant/shipper pickup handoff.
+- Order service that consumes checkout events, creates orders idempotently, owns
+  shipper assignment + the two-sided restaurant/shipper pickup handoff inside the
+  Order aggregate (optimistic concurrency), and auto-cancels VNPay orders left
+  unpaid past the timeout (saga compensation).
 - Payment service for VNPay sandbox URL generation, return handling, and IPN
   event publishing.
+- Reliable messaging across all services: a transactional **Outbox** (order +
+  restaurant) drained by a relay with **Publisher Confirms**, plus per-queue
+  **dead-letter queues** and **delayed exponential-backoff retries** on every
+  consumer.
+- Menu price/availability changes propagate from restaurant-service to
+  cart-service via `MenuItemUpdatedEvent`, revalidating affected carts.
 - Chat service for order-scoped shipper/customer and shipper/restaurant
   conversations opened and closed by order lifecycle events.
 - User profile service for Keycloak-backed app profiles, compact order history
@@ -106,11 +113,18 @@ flowchart LR
   Rabbit -->|cart_checkout_queue| OrderSvc
   PaymentSvc -->|PaymentCompletedEvent| Rabbit
   Rabbit -->|payment_completed_queue| OrderSvc
-  OrderSvc -->|DeliveryAssignedEvent / OrderClosedEvent| Rabbit
+  OrderSvc -->|DeliveryAssignedEvent / OrderClosedEvent via outbox| Rabbit
   Rabbit -->|chat_lifecycle_queue| ChatSvc
-  OrderSvc -->|OrderCreatedEvent / OrderStatusChangedEvent| Rabbit
+  OrderSvc -->|OrderCreatedEvent / OrderStatusChangedEvent via outbox| Rabbit
   Rabbit -->|user_profile_queue| UserProfileSvc
+  RestaurantSvc -->|MenuItemUpdatedEvent via outbox| Rabbit
+  Rabbit -->|menu_item_updated_queue| CartSvc
 ```
+
+Every emitted event is written to a DB **Outbox** in the same transaction as the
+business change and relayed with **Publisher Confirms**. Each consumer queue has a
+`<queue>.dlq` dead-letter queue and `<queue>.retry.<ttl>ms` delay queues for
+exponential-backoff retries.
 
 ## Services
 
@@ -220,6 +234,15 @@ xế" and the assigned shipper clicks "Đã nhận hàng". The order moves to
 `DELIVERING` only after both confirmations exist. From there, the shipper can
 mark the order completed or cancel it when the recipient cannot be contacted.
 
+These transitions are now enforced by the `Order` aggregate (with optimistic
+concurrency), and only the owning restaurant (matched by the trusted
+`x-restaurant-id` claim) or the assigned shipper may drive them.
+
+A VNPay order that is never paid (its IPN never arrives) no longer stays
+`PENDING` forever: a background sweep auto-cancels orders left unpaid past
+`ORDER_PAYMENT_TIMEOUT_MS` (default 10 minutes) and emits the cancellation
+events, so downstream read models and chats are reverted/closed.
+
 ## Useful Commands
 
 ```bash
@@ -250,6 +273,7 @@ config/
   keycloak/             Local realm import for Keycloak
 packages/
   shared-events/        Event contracts
+  shared-messaging/     RabbitMQ topology naming, retry/backoff policy, outbox contract
   shared-types/         Shared runtime-safe types/constants
 docker-compose.yml      Backend services and infrastructure
 CONTEXT.md              Single source of project context and runbook notes
@@ -258,9 +282,9 @@ PLAN.md                 Roadmap, progress, and known gaps
 
 ## Current Limitations
 
-- User profiles are persisted and synced from Keycloak/login plus order events,
-  but persisted restaurant/shipper ownership is not implemented yet.
-- Backend authorization is still coarse for cross-role board and status routes.
+- Restaurant ownership is modeled via a Keycloak `restaurantId` attribute mapped
+  to the `restaurant_id` claim and enforced as per-order ownership. Shippers are
+  still a single seeded account with first-come assignment (no persisted roster).
 - Reviews remain simulated in the frontend apps.
 - Chat is persisted and lifecycle-managed, but realtime transport is still HTTP
   polling; WebSocket/SSE is planned.
@@ -268,5 +292,11 @@ PLAN.md                 Roadmap, progress, and known gaps
   telemetry collector.
 - The frontend apps are not in Docker Compose yet.
 - There is no automated test suite yet.
+
+> Resolved in the 2026-06-26 reliability pass: transactional Outbox, Publisher
+> Confirms, dead-letter queues + backoff retries, VNPay-timeout saga
+> compensation, the `Order` aggregate owning delivery/handoff state, per-order
+> resource ownership, and the previously-unwired `MenuItemUpdatedEvent` flow.
+> See `CONTEXT.md` and `REPORT.md`.
 
 For detailed decisions, runbook notes, and troubleshooting, read `CONTEXT.md`.

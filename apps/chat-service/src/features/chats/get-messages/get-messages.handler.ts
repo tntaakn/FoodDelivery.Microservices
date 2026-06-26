@@ -27,7 +27,12 @@ export class GetMessagesHandler
     if (!conversation) {
       throw new NotFoundException(`Không tìm thấy hội thoại '${query.conversationId}'.`);
     }
-    if (!canAccessConversation(conversation, query.userId, query.roles)) {
+    const canAccess = canAccessConversation(conversation, {
+      userId: query.userId,
+      roles: query.roles,
+      restaurantId: query.restaurantId,
+    });
+    if (!canAccess) {
       throw new ForbiddenException('Bạn không có quyền xem hội thoại này.');
     }
 

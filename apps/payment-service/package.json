@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@food-delivery/shared-events": "workspace:*",
+    "@food-delivery/shared-messaging": "workspace:*",
     "@nestjs/common": "^10.4.15",
     "@nestjs/config": "^3.3.0",
     "@nestjs/core": "^10.4.15",

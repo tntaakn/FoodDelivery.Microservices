@@ -2,6 +2,7 @@ import { NotFoundException } from '@nestjs/common';
 import { CommandHandler, type ICommandHandler } from '@nestjs/cqrs';
 import { MenuItemRepository } from '../../../domain/menu-item/menu-item.repository';
 import { MenuRepository } from '../../../domain/menu/menu.repository';
+import { RestaurantOutboxFactory } from '../../../infrastructure/messaging/restaurant-outbox.factory';
 import { UpdateMenuAvailabilityCommand } from './update-menu-availability.command';
 
 @CommandHandler(UpdateMenuAvailabilityCommand)
@@ -11,6 +12,7 @@ export class UpdateMenuAvailabilityHandler
   constructor(
     private readonly menus: MenuRepository,
     private readonly menuItems: MenuItemRepository,
+    private readonly outbox: RestaurantOutboxFactory,
   ) {}
 
   async execute(command: UpdateMenuAvailabilityCommand): Promise<void> {
@@ -29,6 +31,16 @@ export class UpdateMenuAvailabilityHandler
 
     if (command.isAvailable) item.markAvailable();
     else item.markUnavailable();
-    await this.menuItems.save(item);
+
+    // Price is unchanged here, so old == new; the meaningful delta is availability.
+    await this.menuItems.save(item, [
+      this.outbox.menuItemUpdated({
+        restaurantId: command.restaurantId,
+        menuItemId: item.id,
+        oldUnitMinor: item.priceMinor,
+        newUnitMinor: item.priceMinor,
+        isAvailable: item.isAvailable,
+      }),
+    ]);
   }
 }

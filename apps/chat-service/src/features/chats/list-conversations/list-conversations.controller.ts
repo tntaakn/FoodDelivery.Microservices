@@ -1,5 +1,6 @@
-import { BadRequestException, Controller, Get, Query } from '@nestjs/common';
+import { Controller, ForbiddenException, Get, Query } from '@nestjs/common';
 import { QueryBus } from '@nestjs/cqrs';
+import { CurrentRestaurantId } from '../../../common/identity/current-restaurant-id.decorator';
 import { CurrentUserId } from '../../../common/identity/current-user-id.decorator';
 import { CurrentUserRoles } from '../../../common/identity/current-user-roles.decorator';
 import { hasRole } from '../chat-access';
@@ -14,22 +15,29 @@ export class ListConversationsController {
   async list(
     @CurrentUserId() userId: string,
     @CurrentUserRoles() roles: string[],
+    @CurrentRestaurantId() ownRestaurantId: string | null,
     @Query('orderId') orderId?: string,
     @Query('restaurantId') restaurantId?: string,
   ): Promise<ConversationView[]> {
     const cleanOrderId = cleanQuery(orderId);
-    const cleanRestaurantId = cleanQuery(restaurantId);
 
-    if (
-      hasRole(roles, 'restaurant') &&
-      !hasRole(roles, 'admin') &&
-      !cleanRestaurantId
-    ) {
-      throw new BadRequestException('restaurantId là bắt buộc khi nhà hàng xem chat.');
+    // Restaurant ownership now comes from the TRUSTED x-restaurant-id header, not
+    // a client-supplied query param. A restaurant user without it cannot prove
+    // ownership of any restaurant's conversations.
+    let effectiveRestaurantId: string | undefined;
+    if (hasRole(roles, 'admin')) {
+      effectiveRestaurantId = cleanQuery(restaurantId);
+    } else if (hasRole(roles, 'restaurant')) {
+      if (!ownRestaurantId) {
+        throw new ForbiddenException(
+          'Tài khoản nhà hàng chưa gắn với nhà hàng nào (thiếu restaurant_id).',
+        );
+      }
+      effectiveRestaurantId = ownRestaurantId;
     }
 
     return this.queryBus.execute(
-      new ListConversationsQuery(userId, roles, cleanOrderId, cleanRestaurantId),
+      new ListConversationsQuery(userId, roles, cleanOrderId, effectiveRestaurantId),
     );
   }
 }

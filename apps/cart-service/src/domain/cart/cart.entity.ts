@@ -112,6 +112,34 @@ export class Cart {
     this._restaurantId = null;
   }
 
+  /**
+   * React to a `menu.item.updated` event from restaurant-service. If this cart
+   * holds the item:
+   *  - became unavailable → remove the line (it can no longer be ordered), and
+   *  - price changed       → adopt the new authoritative unit price.
+   * Returns true when the cart actually changed (so callers skip a no-op save).
+   * Keeping this in the aggregate means the reaction obeys the same invariants as
+   * any other cart mutation (single-restaurant lock, server-authoritative price).
+   */
+  applyMenuItemUpdate(
+    menuItemId: string,
+    newUnitMinor: number,
+    isAvailable: boolean,
+  ): boolean {
+    const existing = this._items.find((item) => item.menuItemId === menuItemId);
+    if (!existing) return false;
+
+    if (!isAvailable) {
+      this.removeItem(menuItemId);
+      return true;
+    }
+    if (existing.unitMinor !== newUnitMinor) {
+      existing.refresh(existing.name, newUnitMinor);
+      return true;
+    }
+    return false;
+  }
+
   /** Project the lines into the cross-service `LineItem[]` contract for events. */
   toLineItems(): LineItem[] {
     return this._items.map((item) => ({

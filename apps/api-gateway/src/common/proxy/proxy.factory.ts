@@ -13,7 +13,12 @@ export interface ProxyTarget {
 }
 
 /** Identity headers the gateway owns. Stripped from every inbound request. */
-const IDENTITY_HEADERS = ['x-user-id', 'x-user-email', 'x-user-roles'] as const;
+const IDENTITY_HEADERS = [
+  'x-user-id',
+  'x-user-email',
+  'x-user-roles',
+  'x-restaurant-id',
+] as const;
 
 /**
  * A header value is only safe to forward if it is a non-empty string with no
@@ -69,6 +74,9 @@ export function buildProxy({ name, target, timeoutMs }: ProxyTarget): RequestHan
             const roles = user.roles.map(safeHeaderValue).filter((r): r is string => r !== undefined);
             if (roles.length) proxyReq.setHeader('x-user-roles', roles.join(','));
           }
+          // Restaurant resource-ownership, from the verified token only.
+          const restaurantId = safeHeaderValue(user.restaurantId);
+          if (restaurantId) proxyReq.setHeader('x-restaurant-id', restaurantId);
         } catch (e) {
           logger.error(`Failed to set identity headers: ${(e as Error).message}`);
         }

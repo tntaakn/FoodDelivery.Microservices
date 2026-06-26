@@ -57,3 +57,29 @@ model MenuItem {
 
   @@index([menuId])
 }
+
+// TRANSACTIONAL OUTBOX — a price/availability change writes the MenuItem AND its
+// `menu.item.updated` event into this table in ONE transaction; the relay then
+// publishes with confirms. This is what finally wires the long-defined
+// MenuItemUpdatedEvent contract (restaurant → cart) without a dual-write hazard.
+model OutboxMessage {
+  id          String        @id @default(uuid())
+  eventId     String
+  eventName   String
+  queue       String
+  payload     Json
+  status      OutboxStatus  @default(PENDING)
+  attempts    Int           @default(0)
+  lastError   String?
+  availableAt DateTime      @default(now())
+  publishedAt DateTime?
+  createdAt   DateTime      @default(now())
+
+  @@index([status, availableAt])
+}
+
+enum OutboxStatus {
+  PENDING
+  PUBLISHED
+  FAILED
+}

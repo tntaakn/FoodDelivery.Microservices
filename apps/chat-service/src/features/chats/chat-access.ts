@@ -14,43 +14,64 @@ export interface ConversationAccessView {
   shipperId: string | null;
 }
 
+/**
+ * The identity acting on a conversation, from trusted gateway headers.
+ * `restaurantId` is the Keycloak `restaurant_id` claim forwarded as
+ * `x-restaurant-id` — the basis for restaurant resource-ownership.
+ */
+export interface ChatActor {
+  userId: string;
+  roles: readonly string[];
+  restaurantId: string | null;
+}
+
 export function hasRole(roles: readonly string[], role: AppRole): boolean {
   return roles.includes(role);
 }
 
+/** A restaurant actor that actually OWNS this conversation's restaurant. */
+function isOwningRestaurant(
+  conversation: ConversationAccessView,
+  actor: ChatActor,
+): boolean {
+  return (
+    hasRole(actor.roles, 'restaurant') &&
+    conversation.kind === ChatConversationKind.SHIPPER_RESTAURANT &&
+    actor.restaurantId !== null &&
+    conversation.restaurantId === actor.restaurantId
+  );
+}
+
+/**
+ * Resource-ownership check for a conversation. Restaurant access is now scoped to
+ * the OWNING restaurant (trusted `x-restaurant-id` === conversation.restaurantId),
+ * not merely role-gated — the loose authorization the report flagged.
+ */
 export function canAccessConversation(
   conversation: ConversationAccessView,
-  userId: string,
-  roles: readonly string[],
+  actor: ChatActor,
 ): boolean {
-  if (hasRole(roles, 'admin')) return true;
-  if (hasRole(roles, 'customer') && conversation.customerId === userId) return true;
-  if (hasRole(roles, 'shipper') && conversation.shipperId === userId) return true;
-
-  // The project does not yet have a persisted restaurant ownership model. This
-  // mirrors existing restaurant order-board authorization: role-gated, not
-  // restaurant-owner scoped.
-  return (
-    hasRole(roles, 'restaurant') &&
-    conversation.kind === ChatConversationKind.SHIPPER_RESTAURANT
-  );
+  if (hasRole(actor.roles, 'admin')) return true;
+  if (hasRole(actor.roles, 'customer') && conversation.customerId === actor.userId) {
+    return true;
+  }
+  if (hasRole(actor.roles, 'shipper') && conversation.shipperId === actor.userId) {
+    return true;
+  }
+  return isOwningRestaurant(conversation, actor);
 }
 
 export function senderRoleFor(
   conversation: ConversationAccessView,
-  userId: string,
-  roles: readonly string[],
+  actor: ChatActor,
 ): ChatParticipantRoleValue | null {
-  if (hasRole(roles, 'shipper') && conversation.shipperId === userId) {
+  if (hasRole(actor.roles, 'shipper') && conversation.shipperId === actor.userId) {
     return ChatParticipantRole.SHIPPER;
   }
-  if (hasRole(roles, 'customer') && conversation.customerId === userId) {
+  if (hasRole(actor.roles, 'customer') && conversation.customerId === actor.userId) {
     return ChatParticipantRole.CUSTOMER;
   }
-  if (
-    hasRole(roles, 'restaurant') &&
-    conversation.kind === ChatConversationKind.SHIPPER_RESTAURANT
-  ) {
+  if (isOwningRestaurant(conversation, actor)) {
     return ChatParticipantRole.RESTAURANT;
   }
   return null;

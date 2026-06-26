@@ -1,35 +1,28 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ClientProxyFactory, Transport } from '@nestjs/microservices';
 import { CartEventPublisher } from './cart-event.publisher';
-import { CART_EVENT_CLIENT } from './messaging.constants';
+import { RABBIT_CONSUMER_QUEUES, RabbitGateway } from './rabbit.gateway';
 
 /**
- * Wires the RabbitMQ ClientProxy (RMQ transport) and the publisher around it.
- * `durable` + `persistent` keep the queue and its messages alive across a broker
- * restart, so a checkout event isn't lost (order-service consumes it next phase).
+ * Messaging infrastructure for cart-service:
+ *  - `RabbitGateway` — confirm-channel publisher (checkout) + the dead-letter/
+ *    retry topology for the queue cart-service now CONSUMES (menu.item.updated).
+ *  - `CartEventPublisher` — emits CartCheckoutEvent with publisher confirms.
+ *
+ * Replaces the old non-confirm `ClientProxy`.
  */
 @Module({
   providers: [
     {
-      provide: CART_EVENT_CLIENT,
+      provide: RABBIT_CONSUMER_QUEUES,
       inject: [ConfigService],
-      useFactory: (config: ConfigService) =>
-        ClientProxyFactory.create({
-          transport: Transport.RMQ,
-          options: {
-            urls: [config.getOrThrow<string>('RABBITMQ_URL')],
-            queue: config.get<string>(
-              'RABBITMQ_CART_CHECKOUT_QUEUE',
-              'cart_checkout_queue',
-            ),
-            queueOptions: { durable: true },
-            persistent: true,
-          },
-        }),
+      useFactory: (config: ConfigService): string[] => [
+        config.get<string>('RABBITMQ_MENU_ITEM_UPDATED_QUEUE', 'menu_item_updated_queue'),
+      ],
     },
+    RabbitGateway,
     CartEventPublisher,
   ],
-  exports: [CartEventPublisher],
+  exports: [RabbitGateway, CartEventPublisher],
 })
 export class MessagingModule {}

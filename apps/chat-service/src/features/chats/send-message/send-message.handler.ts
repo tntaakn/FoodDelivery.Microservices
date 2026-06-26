@@ -37,11 +37,16 @@ export class SendMessageHandler
     if (conversation.status === ChatConversationStatus.CLOSED) {
       throw new ConflictException('Hội thoại đã đóng vì đơn hàng đã kết thúc.');
     }
-    if (!canAccessConversation(conversation, command.userId, command.roles)) {
+    const actor = {
+      userId: command.userId,
+      roles: command.roles,
+      restaurantId: command.restaurantId,
+    };
+    if (!canAccessConversation(conversation, actor)) {
       throw new ForbiddenException('Bạn không có quyền gửi tin nhắn trong hội thoại này.');
     }
 
-    const senderRole = senderRoleFor(conversation, command.userId, command.roles);
+    const senderRole = senderRoleFor(conversation, actor);
     if (!senderRole) {
       throw new ForbiddenException('Không xác định được vai trò người gửi trong hội thoại.');
     }

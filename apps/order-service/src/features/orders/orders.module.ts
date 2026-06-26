@@ -5,6 +5,8 @@ import { PaymentModule } from '../../infrastructure/payment/payment.module';
 import { PersistenceModule } from '../../infrastructure/persistence/persistence.module';
 import { AssignDeliveryController } from './assign-delivery/assign-delivery.controller';
 import { AssignDeliveryHandler } from './assign-delivery/assign-delivery.handler';
+import { ExpirePendingPaymentsHandler } from './expire-pending-payments/expire-pending-payments.handler';
+import { ExpirePendingPaymentsWorker } from './expire-pending-payments/expire-pending-payments.worker';
 import { GetOrderController } from './get-order/get-order.controller';
 import { GetOrderHandler } from './get-order/get-order.handler';
 import { GetOrdersController } from './get-orders/get-orders.controller';
@@ -22,14 +24,16 @@ import { UpdateStatusHandler } from './update-status/update-status.handler';
 
 /**
  * The Order bounded context, one folder per vertical slice:
- *  - process-checkout : RabbitMQ consumer (CartCheckoutEvent → create Order)
- *  - process-payment-completed : RabbitMQ consumer (PaymentCompletedEvent → COOKING/preparing)
- *  - get-orders       : HTTP query — the customer's order list
- *  - get-order        : HTTP query — one order with its lines
- *  - list-orders-by-restaurant : HTTP query — restaurant console order board
- *  - list-deliveries  : HTTP query — shipper board
- *  - assign-delivery  : HTTP command — shipper claims a COOKING/preparing order
- *  - update-status    : HTTP command — drive the lifecycle and two-sided pickup handoff
+ *  - process-checkout          : RMQ consumer (CartCheckoutEvent → create Order)
+ *  - process-payment-completed : RMQ consumer (PaymentCompletedEvent → COOKING)
+ *  - expire-pending-payments   : background sweep — cancels VNPay orders stuck PENDING
+ *  - get-orders / get-order    : HTTP queries
+ *  - list-orders-by-restaurant / list-deliveries : HTTP board queries
+ *  - assign-delivery           : HTTP command — shipper claims an order
+ *  - update-status             : HTTP command — lifecycle + two-sided pickup handoff
+ *
+ * All write paths now go through the Order aggregate + the transactional outbox
+ * (MessagingModule); no slice mutates Prisma around the domain anymore.
  */
 @Module({
   imports: [CqrsModule, PersistenceModule, PaymentModule, MessagingModule],
@@ -46,6 +50,8 @@ import { UpdateStatusHandler } from './update-status/update-status.handler';
   providers: [
     ProcessCheckoutHandler,
     ProcessPaymentCompletedHandler,
+    ExpirePendingPaymentsHandler,
+    ExpirePendingPaymentsWorker,
     GetOrdersHandler,
     ListOrdersByRestaurantHandler,
     ListDeliveriesHandler,

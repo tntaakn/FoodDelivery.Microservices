@@ -4,7 +4,6 @@ import type {
 } from '@food-delivery/shared-events';
 import type { OrderStatus } from '@food-delivery/shared-types';
 import { Order } from '../../domain/order/order.entity';
-import type { AdminOrderView } from './order-board.view';
 
 export function toOrderCreatedEvent(
   order: Order,
@@ -44,28 +43,6 @@ export function toOrderStatusChangedEvent(
     totalMinor: order.totalMinor,
     deliveryAddress: order.deliveryAddress,
     items: order.items.map((item) => item.toSnapshot()),
-    occurredAt,
-  };
-}
-
-export function orderBoardToStatusChangedEvent(
-  view: AdminOrderView,
-  previousStatus: OrderStatus,
-  eventId: string,
-  occurredAt: string,
-): OrderStatusChangedEvent {
-  return {
-    eventId,
-    orderId: view.id,
-    cartId: view.cartId,
-    customerId: view.customerId,
-    restaurantId: view.restaurantId,
-    previousStatus,
-    status: view.status,
-    paymentMethod: view.paymentMethod,
-    totalMinor: view.totalMinor,
-    deliveryAddress: view.deliveryAddress,
-    items: view.items,
     occurredAt,
   };
 }

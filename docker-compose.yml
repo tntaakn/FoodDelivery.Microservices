@@ -197,6 +197,10 @@ services:
       PORT: 5001
       DATABASE_URL: postgresql://food_delivery_user:SecurePassword123@restaurant-db:5432/restaurant_db?schema=public
       RABBITMQ_URL: amqp://guest:guest@message-broker:5672
+      # Outbox relay publishes menu.item.updated to cart-service with confirms.
+      RABBITMQ_MENU_ITEM_UPDATED_QUEUE: menu_item_updated_queue
+      RABBITMQ_PUBLISH_TIMEOUT_MS: 10000
+      OUTBOX_POLL_INTERVAL_MS: 2000
     ports:
       - "5001:5001"
     depends_on:
@@ -226,6 +230,10 @@ services:
       RABBITMQ_URL: amqp://guest:guest@message-broker:5672
       RABBITMQ_CART_CHECKOUT_QUEUE: cart_checkout_queue
       RABBITMQ_PUBLISH_TIMEOUT_MS: 5000
+      # cart-service is now a hybrid: it also CONSUMES menu.item.updated to
+      # revalidate carts when a restaurant changes an item's price/availability.
+      RABBITMQ_MENU_ITEM_UPDATED_QUEUE: menu_item_updated_queue
+      RABBITMQ_PREFETCH: 1
       RESTAURANT_SERVICE_URL: http://restaurant-service:5001
       RESTAURANT_HTTP_TIMEOUT_MS: 5000
     ports:
@@ -260,6 +268,10 @@ services:
       RABBITMQ_USER_PROFILE_QUEUE: user_profile_queue
       RABBITMQ_PUBLISH_TIMEOUT_MS: 5000
       RABBITMQ_PREFETCH: 1
+      # Transactional-outbox relay + VNPay-timeout compensation sweep.
+      OUTBOX_POLL_INTERVAL_MS: 2000
+      ORDER_PAYMENT_TIMEOUT_MS: 600000
+      ORDER_PAYMENT_SWEEP_INTERVAL_MS: 60000
       PAYMENT_SERVICE_URL: http://payment-service:5004
       PAYMENT_INTERNAL_API_KEY: dev-only-payment-internal-key-2026
       PAYMENT_HTTP_TIMEOUT_MS: 5000
@@ -295,7 +307,10 @@ services:
       VNPAY_HASH_SECRET: L26KP0SZMOSUNFERFCWDO4IB1TFSTNIM
       VNPAY_URL: https://sandbox.vnpayment.vn/paymentv2/vpcpay.html
       VNPAY_RETURN_URL: ${PUBLIC_GATEWAY_URL:-http://localhost:5000}/api/v1/payments/vnpay/return
-      VNPAY_EXPIRE_MINUTES: 15
+      # Aligned with order-service ORDER_PAYMENT_TIMEOUT_MS (10 min): the VNPay
+      # payment URL expires when/just-before the order auto-cancel sweep fires, so
+      # a late payment is rejected by VNPay rather than racing the cancellation.
+      VNPAY_EXPIRE_MINUTES: 10
       CUSTOMER_APP_URL: http://localhost:3001
     ports:
       - "5004:5004"

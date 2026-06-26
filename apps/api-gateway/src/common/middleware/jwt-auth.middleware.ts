@@ -169,7 +169,10 @@ export class JwtAuthMiddleware implements NestMiddleware {
     ) {
       return null;
     }
-    return claims as JwtUser;
+    const user = claims as JwtUser;
+    const restaurantId = firstString(claims.restaurantId, claims.restaurant_id);
+    if (restaurantId) user.restaurantId = restaurantId;
+    return user;
   }
 
   private toKeycloakUser(payload: unknown): JwtUser | null {
@@ -189,6 +192,9 @@ export class JwtAuthMiddleware implements NestMiddleware {
       sub,
       email: typeof claims.email === 'string' ? claims.email : undefined,
       roles: extractKeycloakRoles(claims, this.keycloakClientId),
+      // Resource-ownership claim mapped from the user's `restaurantId` attribute
+      // (see the Keycloak realm protocol mapper). Forwarded as x-restaurant-id.
+      restaurantId: firstString(claims.restaurant_id, claims.restaurantId) ?? undefined,
     };
   }
 

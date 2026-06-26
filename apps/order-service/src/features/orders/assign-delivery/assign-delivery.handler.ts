@@ -1,13 +1,9 @@
-import { OrderStatus as PrismaOrderStatus } from '@prisma/client';
-import { randomUUID } from 'crypto';
-import {
-  ConflictException,
-  ForbiddenException,
-  NotFoundException,
-} from '@nestjs/common';
+import { NotFoundException } from '@nestjs/common';
 import { CommandHandler, type ICommandHandler } from '@nestjs/cqrs';
-import { OrderChatEventPublisher } from '../../../infrastructure/messaging/order-chat-event.publisher';
+import { OrderRepository } from '../../../domain/order/order.repository';
+import { OrderOutboxFactory } from '../../../infrastructure/messaging/order-outbox.factory';
 import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
+import { assertCanAssignDelivery } from '../order-authorization';
 import {
   type AdminOrderView,
   orderBoardSelect,
@@ -15,74 +11,46 @@ import {
 } from '../order-board.view';
 import { AssignDeliveryCommand } from './assign-delivery.command';
 
+/**
+ * A shipper claims a COOKING/preparing order. Now driven through the aggregate
+ * (`order.assignShipper`) instead of a conditional `updateMany`: the "COOKING +
+ * not-yet-assigned" rule lives in the domain, and the two-shippers race is
+ * resolved by the optimistic `version` check in `repository.save` (the loser gets
+ * a 409). `delivery.assigned` is enqueued to the outbox in that same transaction
+ * and relayed with confirms — so chat-service reliably opens the conversations.
+ */
 @CommandHandler(AssignDeliveryCommand)
 export class AssignDeliveryHandler
   implements ICommandHandler<AssignDeliveryCommand, AdminOrderView>
 {
   constructor(
+    private readonly orders: OrderRepository,
+    private readonly outbox: OrderOutboxFactory,
     private readonly prisma: PrismaService,
-    private readonly chatEvents: OrderChatEventPublisher,
   ) {}
 
   async execute(command: AssignDeliveryCommand): Promise<AdminOrderView> {
-    if (!canAssign(command.roles)) {
-      throw new ForbiddenException('Chỉ tài xế hoặc admin mới được nhận đơn giao.');
-    }
-
-    const existing = await this.prisma.order.findUnique({
-      where: { id: command.orderId },
-      select: { id: true, status: true, assignedShipperId: true },
+    assertCanAssignDelivery({
+      userId: command.shipperId,
+      roles: command.roles,
+      restaurantId: null,
     });
-    if (existing === null) {
+
+    const order = await this.orders.findById(command.orderId);
+    if (order === null) {
       throw new NotFoundException(`Không tìm thấy đơn hàng '${command.orderId}'.`);
     }
-    if (existing.status !== PrismaOrderStatus.COOKING) {
-      throw new ConflictException('Đơn chưa ở trạng thái đang chuẩn bị.');
-    }
-    if (existing.assignedShipperId !== null) {
-      throw new ConflictException('Đơn đã được tài xế khác nhận.');
-    }
 
-    const updated = await this.prisma.order.updateMany({
-      where: {
-        id: command.orderId,
-        status: PrismaOrderStatus.COOKING,
-        assignedShipperId: null,
-      },
-      data: {
-        assignedShipperId: command.shipperId,
-        assignedShipperName: normaliseName(command.shipperName) ?? command.shipperId,
-      },
-    });
-    if (updated.count !== 1) {
-      throw new ConflictException('Đơn đã được cập nhật bởi người khác.');
-    }
+    // Domain enforces "COOKING + not already claimed" (→ 409 on violation).
+    order.assignShipper(command.shipperId, command.shipperName ?? null);
+    await this.orders.save(order, [this.outbox.deliveryAssigned(order)]);
 
+    // Reload the denormalized board row so the response keeps its exact shape
+    // (display labels + timestamps the board UI expects).
     const row = await this.prisma.order.findUniqueOrThrow({
       where: { id: command.orderId },
       select: orderBoardSelect,
     });
-    const view = toAdminOrderView(row);
-    const occurredAt = new Date().toISOString();
-    await this.chatEvents.publishDeliveryAssigned({
-      eventId: randomUUID(),
-      orderId: view.id,
-      customerId: view.customerId,
-      restaurantId: view.restaurantId,
-      shipperId: view.assignedShipperId ?? command.shipperId,
-      shipperName: view.assignedShipperName ?? undefined,
-      occurredAt,
-    });
-
-    return view;
+    return toAdminOrderView(row);
   }
-}
-
-function canAssign(roles: readonly string[]): boolean {
-  return roles.includes('shipper') || roles.includes('admin');
-}
-
-function normaliseName(value: string | undefined): string | undefined {
-  const trimmed = value?.trim();
-  return trimmed && trimmed.length > 0 ? trimmed : undefined;
 }

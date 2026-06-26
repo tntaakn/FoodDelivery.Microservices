@@ -1,5 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { ConflictException, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import type { OutboxMessageInput } from '@food-delivery/shared-messaging';
 import { Order } from '../../../domain/order/order.entity';
 import {
   OrderRepository,
@@ -17,22 +18,22 @@ export class PrismaOrderRepository extends OrderRepository {
   }
 
   /**
-   * The idempotency unit-of-work. Both writes happen in ONE transaction:
+   * The idempotency + outbox unit-of-work. All writes happen in ONE transaction:
    *
-   *  1. Insert the `ProcessedEvent` ledger row. Its PK is the `eventId`, so a
-   *     RabbitMQ redelivery of the SAME event collides here (P2002) and the whole
-   *     transaction rolls back — no second order.
+   *  1. Insert the `ProcessedEvent` ledger row (PK = `eventId`) — a redelivery of
+   *     the SAME event collides (P2002) and the whole transaction rolls back.
    *  2. Insert the order + its lines. `cartId` is UNIQUE, so a second *publish*
-   *     for the same cart (a different eventId) collides here instead — the
-   *     business-level dedup the cart contract relies on.
+   *     for the same cart (a different eventId) collides here instead.
+   *  3. Insert the outbox rows for the integration events to emit — committed
+   *     atomically with the order, so the order.created event can never be lost.
    *
-   * Either collision surfaces as P2002, which we treat as "already handled"
-   * (`created: false`) — not an error. This makes the check-then-insert race-proof
-   * without locking: even two concurrent redeliveries can't both commit.
+   * Either collision surfaces as P2002 → treated as "already handled"
+   * (`created: false`), making the consumer race-proof without locking.
    */
   async createForEvent(
     order: Order,
     event: ProcessedEventRef,
+    outbox: OutboxMessageInput[],
   ): Promise<{ created: boolean }> {
     try {
       await this.prisma.$transaction(async (tx) => {
@@ -40,6 +41,7 @@ export class PrismaOrderRepository extends OrderRepository {
           data: { eventId: event.eventId, eventName: event.eventName },
         });
         await tx.order.create({ data: OrderMapper.toCreateInput(order) });
+        await this.enqueueOutbox(tx, outbox);
       });
       return { created: true };
     } catch (error) {
@@ -75,11 +77,56 @@ export class PrismaOrderRepository extends OrderRepository {
     return row ? OrderMapper.toDomain(row) : null;
   }
 
-  async save(order: Order): Promise<void> {
-    // Post-creation, only the status is mutable (the lines/total are frozen).
-    await this.prisma.order.update({
-      where: { id: order.id },
-      data: { status: order.status },
+  /**
+   * Persist a mutation + enqueue its outbox events atomically, guarded by the
+   * aggregate's loaded `version`. The conditional update both prevents lost
+   * updates (two shippers, a handoff racing the timeout sweep) AND keeps the
+   * state change atomic with the event it must emit.
+   */
+  async save(order: Order, outbox: OutboxMessageInput[]): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const result = await tx.order.updateMany({
+        where: { id: order.id, version: order.version },
+        data: {
+          status: order.status,
+          assignedShipperId: order.assignedShipperId,
+          assignedShipperName: order.assignedShipperName,
+          restaurantHandoffConfirmedAt: order.restaurantHandoffConfirmedAt,
+          shipperPickupConfirmedAt: order.shipperPickupConfirmedAt,
+          version: { increment: 1 },
+        },
+      });
+      if (result.count !== 1) {
+        throw new ConflictException(
+          'Đơn đã được cập nhật bởi một thao tác khác, vui lòng thử lại.',
+        );
+      }
+      await this.enqueueOutbox(tx, outbox);
+    });
+  }
+
+  async findPendingPaymentsOlderThan(cutoff: Date, limit: number): Promise<Order[]> {
+    const rows = await this.prisma.order.findMany({
+      where: { status: 'PENDING', createdAt: { lt: cutoff } },
+      include: { items: true },
+      orderBy: { createdAt: 'asc' },
+      take: limit,
+    });
+    return rows.map((row) => OrderMapper.toDomain(row));
+  }
+
+  private async enqueueOutbox(
+    tx: Prisma.TransactionClient,
+    outbox: OutboxMessageInput[],
+  ): Promise<void> {
+    if (outbox.length === 0) return;
+    await tx.outboxMessage.createMany({
+      data: outbox.map((message) => ({
+        eventId: message.eventId,
+        eventName: message.eventName,
+        queue: message.queue,
+        payload: message.payload as Prisma.InputJsonValue,
+      })),
     });
   }
 }

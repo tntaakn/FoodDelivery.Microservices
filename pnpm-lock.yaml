@@ -60,6 +60,9 @@ importers:
       '@food-delivery/shared-events':
         specifier: workspace:*
         version: link:../../packages/shared-events
+      '@food-delivery/shared-messaging':
+        specifier: workspace:*
+        version: link:../../packages/shared-messaging
       '@food-delivery/shared-types':
         specifier: workspace:*
         version: link:../../packages/shared-types
@@ -127,6 +130,9 @@ importers:
       '@food-delivery/shared-events':
         specifier: workspace:*
         version: link:../../packages/shared-events
+      '@food-delivery/shared-messaging':
+        specifier: workspace:*
+        version: link:../../packages/shared-messaging
       '@food-delivery/shared-types':
         specifier: workspace:*
         version: link:../../packages/shared-types
@@ -197,6 +203,9 @@ importers:
       '@food-delivery/shared-events':
         specifier: workspace:*
         version: link:../../packages/shared-events
+      '@food-delivery/shared-messaging':
+        specifier: workspace:*
+        version: link:../../packages/shared-messaging
       '@food-delivery/shared-types':
         specifier: workspace:*
         version: link:../../packages/shared-types
@@ -267,6 +276,9 @@ importers:
       '@food-delivery/shared-events':
         specifier: workspace:*
         version: link:../../packages/shared-events
+      '@food-delivery/shared-messaging':
+        specifier: workspace:*
+        version: link:../../packages/shared-messaging
       '@nestjs/common':
         specifier: ^10.4.15
         version: 10.4.22(class-transformer@0.5.1)(class-validator@0.14.4)(reflect-metadata@0.2.2)(rxjs@7.8.2)
@@ -328,6 +340,9 @@ importers:
       '@food-delivery/shared-events':
         specifier: workspace:*
         version: link:../../packages/shared-events
+      '@food-delivery/shared-messaging':
+        specifier: workspace:*
+        version: link:../../packages/shared-messaging
       '@food-delivery/shared-types':
         specifier: workspace:*
         version: link:../../packages/shared-types
@@ -349,6 +364,12 @@ importers:
       '@prisma/client':
         specifier: ^6.2.0
         version: 6.19.3(prisma@6.19.3(typescript@5.9.3))(typescript@5.9.3)
+      amqp-connection-manager:
+        specifier: ^4.1.14
+        version: 4.1.15(amqplib@0.10.9)
+      amqplib:
+        specifier: ^0.10.5
+        version: 0.10.9
       class-transformer:
         specifier: ^0.5.1
         version: 0.5.1
@@ -368,6 +389,9 @@ importers:
       '@nestjs/schematics':
         specifier: ^10.2.3
         version: 10.2.3(chokidar@3.6.0)(typescript@5.9.3)
+      '@types/amqplib':
+        specifier: ^0.10.6
+        version: 0.10.8
       '@types/express':
         specifier: ^4.17.21
         version: 4.17.25
@@ -386,6 +410,9 @@ importers:
       '@food-delivery/shared-events':
         specifier: workspace:*
         version: link:../../packages/shared-events
+      '@food-delivery/shared-messaging':
+        specifier: workspace:*
+        version: link:../../packages/shared-messaging
       '@food-delivery/shared-types':
         specifier: workspace:*
         version: link:../../packages/shared-types
@@ -502,6 +529,8 @@ importers:
       '@food-delivery/shared-types':
         specifier: workspace:*
         version: link:../shared-types
+
+  packages/shared-messaging: {}
 
   packages/shared-types: {}
 

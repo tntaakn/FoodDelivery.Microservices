@@ -19,4 +19,11 @@ export abstract class CartRepository {
 
   /** Delete the user's cart entirely (clear, or after a successful checkout). */
   abstract delete(userId: string): Promise<void>;
+
+  /**
+   * Every user id that currently has a (non-expired) cart. Used by the
+   * `menu.item.updated` consumer to find which carts may need revalidation.
+   * (Demo-scale SCAN; a per-item secondary index would scale better.)
+   */
+  abstract allUserIds(): Promise<string[]>;
 }

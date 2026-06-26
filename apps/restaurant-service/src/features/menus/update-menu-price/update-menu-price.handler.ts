@@ -2,12 +2,14 @@ import { NotFoundException } from '@nestjs/common';
 import { CommandHandler, type ICommandHandler } from '@nestjs/cqrs';
 import { MenuItemRepository } from '../../../domain/menu-item/menu-item.repository';
 import { MenuRepository } from '../../../domain/menu/menu.repository';
+import { RestaurantOutboxFactory } from '../../../infrastructure/messaging/restaurant-outbox.factory';
 import { UpdateMenuPriceCommand } from './update-menu-price.command';
 
 /**
- * The canonical DDD write loop: LOAD the aggregate, mutate it through a
- * behaviour method (`updatePrice`, which enforces the money invariant), then
- * SAVE it back. The handler holds no business rules itself.
+ * The canonical DDD write loop: LOAD the aggregate, mutate it through a behaviour
+ * method (`updatePrice`, which enforces the money invariant), then SAVE it back —
+ * now together with a `menu.item.updated` outbox event so cart-service can
+ * revalidate carts holding this item. The handler holds no business rules itself.
  */
 @CommandHandler(UpdateMenuPriceCommand)
 export class UpdateMenuPriceHandler
@@ -16,6 +18,7 @@ export class UpdateMenuPriceHandler
   constructor(
     private readonly menus: MenuRepository,
     private readonly menuItems: MenuItemRepository,
+    private readonly outbox: RestaurantOutboxFactory,
   ) {}
 
   async execute(command: UpdateMenuPriceCommand): Promise<void> {
@@ -34,7 +37,17 @@ export class UpdateMenuPriceHandler
       );
     }
 
+    const oldUnitMinor = item.priceMinor;
     item.updatePrice(command.priceMinor);
-    await this.menuItems.save(item);
+
+    await this.menuItems.save(item, [
+      this.outbox.menuItemUpdated({
+        restaurantId: command.restaurantId,
+        menuItemId: item.id,
+        oldUnitMinor,
+        newUnitMinor: item.priceMinor,
+        isAvailable: item.isAvailable,
+      }),
+    ]);
   }
 }

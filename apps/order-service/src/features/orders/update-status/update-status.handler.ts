@@ -1,24 +1,17 @@
-import { OrderStatus } from '@food-delivery/shared-types';
-import { randomUUID } from 'crypto';
-import { OrderStatus as PrismaOrderStatus, Prisma } from '@prisma/client';
-import {
-  ConflictException,
-  ForbiddenException,
-  NotFoundException,
-} from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { CommandHandler, type ICommandHandler } from '@nestjs/cqrs';
+import { OrderStatus } from '@food-delivery/shared-types';
+import type { OutboxMessageInput } from '@food-delivery/shared-messaging';
+import { Order } from '../../../domain/order/order.entity';
 import { OrderRepository } from '../../../domain/order/order.repository';
-import { OrderChatEventPublisher } from '../../../infrastructure/messaging/order-chat-event.publisher';
-import { OrderProfileEventPublisher } from '../../../infrastructure/messaging/order-profile-event.publisher';
-import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
+import { OrderOutboxFactory } from '../../../infrastructure/messaging/order-outbox.factory';
 import {
-  orderBoardSelect,
-  toAdminOrderView,
-} from '../order-board.view';
-import {
-  orderBoardToStatusChangedEvent,
-  toOrderStatusChangedEvent,
-} from '../order-profile-events';
+  type OrderActor,
+  assertCanManageOrder,
+  hasRole,
+  isAssignedShipper,
+  isOwningRestaurant,
+} from '../order-authorization';
 import { UpdateStatusCommand } from './update-status.command';
 
 export interface UpdateStatusResult {
@@ -27,14 +20,17 @@ export interface UpdateStatusResult {
 }
 
 /**
- * Advance (or cancel) an order along its lifecycle. Owner-scoped: an order that
- * doesn't exist OR belongs to another customer both yield 404 (we never disclose
- * other customers' orders). The legality of the transition itself lives in the
- * domain (`order.changeStatus`) → an illegal move surfaces as 409.
+ * Advance (or cancel) an order along its lifecycle through the AGGREGATE — no more
+ * raw `updateMany`/`$transaction` around the domain. Two upgrades over the old
+ * handler:
+ *  - **Resource ownership**: `assertCanManageOrder` checks THIS order's owner
+ *    (restaurant that owns it / assigned shipper / customer), not just a role.
+ *  - **Transactional outbox**: the status-changed (and, when terminal, the
+ *    order.closed) events are persisted with the change and relayed with confirms.
  *
- * NB: role-based authorization (only a restaurant/admin advances status; only the
- * customer cancels) is still coarse here: customers remain owner-scoped, while
- * operational roles can drive the same state machine for restaurant/shipper UI.
+ * The DELIVERING transition is the two-sided pickup handoff: the restaurant
+ * confirms its side, the assigned shipper confirms theirs, and the aggregate
+ * promotes to DELIVERING only once both are in.
  */
 @CommandHandler(UpdateStatusCommand)
 export class UpdateStatusHandler
@@ -42,192 +38,101 @@ export class UpdateStatusHandler
 {
   constructor(
     private readonly orders: OrderRepository,
-    private readonly chatEvents: OrderChatEventPublisher,
-    private readonly profileEvents: OrderProfileEventPublisher,
-    private readonly prisma: PrismaService,
+    private readonly outbox: OrderOutboxFactory,
   ) {}
 
   async execute(command: UpdateStatusCommand): Promise<UpdateStatusResult> {
-    if (command.status === OrderStatus.DELIVERING) {
-      const handoffResult = await this.confirmDeliveryHandoff(command);
-      if (handoffResult !== null) return handoffResult;
-    }
-
     const order = await this.orders.findById(command.orderId);
-    const canManage = canManageOrders(command.roles);
-    if (order === null || (!canManage && order.customerId !== command.customerId)) {
+    if (order === null) {
       throw new NotFoundException(`Không tìm thấy đơn hàng '${command.orderId}'.`);
     }
 
-    const previousStatus = order.status;
-    order.changeStatus(command.status); // throws IllegalStateTransitionError → 409
-    await this.orders.save(order);
+    const actor: OrderActor = {
+      userId: command.userId,
+      roles: command.roles,
+      restaurantId: command.restaurantId,
+    };
+    assertCanManageOrder(order, actor); // 403 / 404 by resource ownership
 
-    if (previousStatus !== order.status) {
-      await this.profileEvents.publishOrderStatusChanged(
-        toOrderStatusChangedEvent(
-          order,
-          previousStatus,
-          randomUUID(),
-          new Date().toISOString(),
-        ),
-      );
+    if (command.status === OrderStatus.DELIVERING) {
+      return this.confirmDeliveryHandoff(order, actor);
     }
 
-    if (isTerminal(order.status) && previousStatus !== order.status) {
-      await this.chatEvents.publishOrderClosed({
-        eventId: randomUUID(),
-        orderId: order.id,
-        status: order.status,
-        occurredAt: new Date().toISOString(),
-      });
+    const previousStatus = order.status;
+    order.changeStatus(command.status); // no-op if same; 409 if illegal
+
+    if (previousStatus !== order.status) {
+      const outbox: OutboxMessageInput[] = [
+        this.outbox.orderStatusChanged(order, previousStatus),
+      ];
+      if (isTerminal(order.status)) {
+        outbox.push(this.outbox.orderClosed(order));
+      }
+      await this.orders.save(order, outbox);
     }
 
     return { id: order.id, status: order.status };
   }
 
+  /**
+   * Record the caller's side of the pickup handoff. The aggregate promotes to
+   * DELIVERING once BOTH the restaurant and the assigned shipper have confirmed.
+   */
   private async confirmDeliveryHandoff(
-    command: UpdateStatusCommand,
-  ): Promise<UpdateStatusResult | null> {
-    const existing = await this.prisma.order.findUnique({
-      where: { id: command.orderId },
-      select: {
-        id: true,
-        customerId: true,
-        status: true,
-        assignedShipperId: true,
-        restaurantHandoffConfirmedAt: true,
-        shipperPickupConfirmedAt: true,
-      },
-    });
-    const canManage = canManageOrders(command.roles);
-    if (
-      existing === null ||
-      (!canManage && existing.customerId !== command.customerId)
-    ) {
-      throw new NotFoundException(`Không tìm thấy đơn hàng '${command.orderId}'.`);
-    }
-    if (existing.status !== PrismaOrderStatus.COOKING) {
-      return null;
-    }
-    if (!canConfirmDeliveryHandoff(command.roles)) {
-      throw new ForbiddenException(
-        'Chỉ nhà hàng, tài xế hoặc admin mới được xác nhận bàn giao.',
-      );
-    }
-    if (existing.assignedShipperId === null) {
-      throw new ConflictException('Chưa có tài xế nhận đơn.');
+    order: Order,
+    actor: OrderActor,
+  ): Promise<UpdateStatusResult> {
+    // Idempotent: re-asking for DELIVERING once already DELIVERING is a no-op.
+    if (order.status === OrderStatus.DELIVERING) {
+      return { id: order.id, status: order.status };
     }
 
+    const previousStatus = order.status;
+    const beforeRestaurant = order.restaurantHandoffConfirmedAt;
+    const beforeShipper = order.shipperPickupConfirmedAt;
     const now = new Date();
-    const data: Prisma.OrderUpdateManyMutationInput = {};
-    if (command.roles.includes('admin')) {
-      if (existing.restaurantHandoffConfirmedAt === null) {
-        data.restaurantHandoffConfirmedAt = now;
-      }
-      if (existing.shipperPickupConfirmedAt === null) {
-        data.shipperPickupConfirmedAt = now;
-      }
+    let confirmed = false;
+
+    if (hasRole(actor, 'admin')) {
+      order.confirmRestaurantHandoff(now);
+      order.confirmShipperPickup(now);
+      confirmed = true;
     } else {
-      if (
-        command.roles.includes('restaurant') &&
-        existing.restaurantHandoffConfirmedAt === null
-      ) {
-        data.restaurantHandoffConfirmedAt = now;
+      if (isOwningRestaurant(order, actor)) {
+        order.confirmRestaurantHandoff(now);
+        confirmed = true;
       }
-      if (command.roles.includes('shipper')) {
-        if (existing.assignedShipperId !== command.customerId) {
-          throw new ForbiddenException('Chỉ tài xế đã nhận đơn này mới được xác nhận lấy hàng.');
-        }
-        if (existing.shipperPickupConfirmedAt === null) {
-          data.shipperPickupConfirmedAt = now;
-        }
+      if (isAssignedShipper(order, actor)) {
+        order.confirmShipperPickup(now);
+        confirmed = true;
       }
     }
 
-    if (Object.keys(data).length === 0) {
-      const promoted = await this.prisma.order.updateMany({
-        where: {
-          id: command.orderId,
-          status: PrismaOrderStatus.COOKING,
-          restaurantHandoffConfirmedAt: { not: null },
-          shipperPickupConfirmedAt: { not: null },
-        },
-        data: { status: PrismaOrderStatus.DELIVERING },
-      });
-      const row = await this.prisma.order.findUniqueOrThrow({
-        where: { id: command.orderId },
-        select: orderBoardSelect,
-      });
-      const view = toAdminOrderView(row);
-      if (promoted.count === 1) {
-        await this.profileEvents.publishOrderStatusChanged(
-          orderBoardToStatusChangedEvent(
-            view,
-            OrderStatus.COOKING,
-            randomUUID(),
-            new Date().toISOString(),
-          ),
-        );
-      }
-      return { id: view.id, status: view.status };
-    }
-
-    const result = await this.prisma.$transaction(async (tx) => {
-      const updated = await tx.order.updateMany({
-        where: {
-          id: command.orderId,
-          status: PrismaOrderStatus.COOKING,
-          assignedShipperId: { not: null },
-        },
-        data,
-      });
-      if (updated.count !== 1) {
-        throw new ConflictException('Đơn đã được cập nhật bởi người khác.');
-      }
-
-      const promoted = await tx.order.updateMany({
-        where: {
-          id: command.orderId,
-          status: PrismaOrderStatus.COOKING,
-          restaurantHandoffConfirmedAt: { not: null },
-          shipperPickupConfirmedAt: { not: null },
-        },
-        data: { status: PrismaOrderStatus.DELIVERING },
-      });
-      const row = await tx.order.findUniqueOrThrow({
-        where: { id: command.orderId },
-        select: orderBoardSelect,
-      });
-      return {
-        view: toAdminOrderView(row),
-        statusChanged: promoted.count === 1,
-      };
-    });
-
-    if (result.statusChanged) {
-      await this.profileEvents.publishOrderStatusChanged(
-        orderBoardToStatusChangedEvent(
-          result.view,
-          OrderStatus.COOKING,
-          randomUUID(),
-          new Date().toISOString(),
-        ),
+    if (!confirmed) {
+      throw new ForbiddenException(
+        'Chỉ nhà hàng sở hữu đơn, tài xế được phân công, hoặc admin mới xác nhận bàn giao.',
       );
     }
 
-    return { id: result.view.id, status: result.view.status };
+    const changed =
+      order.status !== previousStatus ||
+      order.restaurantHandoffConfirmedAt !== beforeRestaurant ||
+      order.shipperPickupConfirmedAt !== beforeShipper;
+
+    if (changed) {
+      const outbox: OutboxMessageInput[] = [];
+      if (order.status !== previousStatus) {
+        outbox.push(this.outbox.orderStatusChanged(order, previousStatus));
+      }
+      await this.orders.save(order, outbox);
+    }
+
+    return { id: order.id, status: order.status };
   }
 }
 
-function canManageOrders(roles: readonly string[]): boolean {
-  return roles.includes('admin') || roles.includes('restaurant') || roles.includes('shipper');
-}
-
-function canConfirmDeliveryHandoff(roles: readonly string[]): boolean {
-  return roles.includes('admin') || roles.includes('restaurant') || roles.includes('shipper');
-}
-
-function isTerminal(status: OrderStatus): status is Extract<OrderStatus, 'COMPLETED' | 'CANCELLED'> {
+function isTerminal(
+  status: OrderStatus,
+): status is Extract<OrderStatus, 'COMPLETED' | 'CANCELLED'> {
   return status === OrderStatus.COMPLETED || status === OrderStatus.CANCELLED;
 }

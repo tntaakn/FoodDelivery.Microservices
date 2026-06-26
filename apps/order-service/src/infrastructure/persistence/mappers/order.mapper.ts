@@ -24,6 +24,12 @@ export class OrderMapper {
       paymentMethod: PaymentMethod[row.paymentMethod],
       paymentUrl: row.paymentUrl,
       totalMinor: row.totalMinor,
+      assignedShipperId: row.assignedShipperId,
+      assignedShipperName: row.assignedShipperName,
+      restaurantHandoffConfirmedAt: row.restaurantHandoffConfirmedAt,
+      shipperPickupConfirmedAt: row.shipperPickupConfirmedAt,
+      version: row.version,
+      createdAt: row.createdAt,
       // Rehydrate (no invariant re-checks): persisted lines are already valid,
       // and re-running creation rules would couple loading to the CURRENT rules.
       items: row.items.map((item) =>

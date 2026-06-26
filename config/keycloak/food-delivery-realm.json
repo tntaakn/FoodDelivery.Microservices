@@ -56,6 +56,22 @@
         "pkce.code.challenge.method": "S256",
         "post.logout.redirect.uris": "http://localhost:3000/login*##http://localhost:3001/login*##http://localhost:3002/login*##http://localhost:3003/login*"
       },
+      "protocolMappers": [
+        {
+          "name": "restaurant-id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "restaurantId",
+            "claim.name": "restaurant_id",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ],
       "defaultClientScopes": ["web-origins", "acr", "profile", "roles", "email"],
       "optionalClientScopes": ["address", "phone", "offline_access", "microprofile-jwt"]
     }
@@ -100,6 +116,9 @@
       "firstName": "Pho",
       "lastName": "1979",
       "email": "pho@demo.vn",
+      "attributes": {
+        "restaurantId": ["d1beac85-5329-47db-9029-ced5cb32d868"]
+      },
       "credentials": [
         {
           "type": "password",
