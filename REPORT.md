@@ -613,35 +613,35 @@ sequenceDiagram
     C-->>B: 202 {cartId}
 
     MQ-)O: deliver cart.checkout
-    O->>P: POST /api/v1/payments/vnpay (x-internal-api-key)  [HTTP đồng bộ]
-    P->>P: VnpayService.createPaymentUrl (HMAC-SHA512)
+    O->>P: POST /api/v1/payments/vnpay x-internal-api-key [HTTP đồng bộ]
+    P->>P: VnpayService.createPaymentUrl HMAC-SHA512
     P-->>O: {paymentUrl}
-    O->>O: order.attachPaymentUrl → $transaction lưu Order (PENDING)
-    O-)MQ: emit order.created (PENDING)
+    O->>O: order.attachPaymentUrl -> $transaction lưu Order PENDING
+    O-)MQ: emit order.created PENDING
     O-)MQ: ack cart.checkout
 
-    B->>G: poll GET /orders/:id → đọc paymentUrl
+    B->>G: poll GET /orders/:id -> đọc paymentUrl
     B->>V: redirect tới VNPay, người dùng thanh toán
 
-    par Đường RETURN (trình duyệt) — luôn chạy, quan trọng khi local
+    par [Đường RETURN trình duyệt, luôn chạy, quan trọng khi local]
         V-->>B: 302 redirect tới vnp_ReturnUrl
-        B->>P: GET /payments/vnpay/return (qua gateway)
-        P->>P: verifySignature; nếu success → HandleVnpayIpnCommand
-        P-)MQ: publish payment.completed (confirm, IDEMPOTENT)
+        B->>P: GET /payments/vnpay/return qua gateway
+        P->>P: verifySignature, nếu success -> HandleVnpayIpnCommand
+        P-)MQ: publish payment.completed confirm, IDEMPOTENT
         P-->>B: 302 về SPA ?paymentStatus=success
-    and Đường IPN (server-to-server) — nguồn chính khi deploy
+    and [Đường IPN server to server, nguồn chính khi deploy]
         V->>P: GET /payments/vnpay/ipn
-        P->>P: verifyIpn (HMAC + ResponseCode/TransactionStatus==00)
-        P-)MQ: publish payment.completed (confirm, IDEMPOTENT)
+        P->>P: verifyIpn HMAC + ResponseCode/TransactionStatus==00
+        P-)MQ: publish payment.completed confirm, IDEMPOTENT
         P-->>V: RspCode 00
     end
 
-    MQ-)O: deliver payment.completed (lần nào tới TRƯỚC sẽ xử lý)
-    O->>O: guard: order tồn tại + amount khớp + status==PENDING
-    O->>O: changeStatus(COOKING) → save (lần thứ 2 thấy status≠PENDING → no-op)
-    O-)MQ: emit order.status.changed (PENDING→COOKING) qua outbox
-    MQ-)U: deliver order.status.changed → upsert snapshot
-    B->>G: poll GET /orders/:id → COOKING + nhãn "Đã thanh toán"
+    MQ-)O: deliver payment.completed lần nào tới TRƯỚC sẽ xử lý
+    O->>O: guard, order tồn tại + amount khớp + status==PENDING
+    O->>O: changeStatus COOKING -> save lần thứ 2 thấy status!=PENDING -> no-op
+    O-)MQ: emit order.status.changed PENDING->COOKING qua outbox
+    MQ-)U: deliver order.status.changed -> upsert snapshot
+    B->>G: poll GET /orders/:id -> COOKING + nhãn Đã thanh toán
 ```
 
 Điểm mấu chốt (đã đổi so với bản 2026-06-25): đơn VNPay được hoàn tất bằng event `payment.completed`, phát từ **cả
