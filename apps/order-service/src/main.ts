@@ -2,6 +2,7 @@ import { Logger, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { type MicroserviceOptions, Transport } from '@nestjs/microservices';
+import { QUEUE_NAMES } from '@food-delivery/shared-messaging';
 import { AppModule } from './app.module';
 import { DomainExceptionFilter } from './common/filters/domain-exception.filter';
 import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
@@ -55,7 +56,7 @@ async function bootstrap(): Promise<void> {
       urls: [config.getOrThrow<string>('RABBITMQ_URL')],
       queue: config.get<string>(
         'RABBITMQ_CART_CHECKOUT_QUEUE',
-        'cart_checkout_queue',
+        QUEUE_NAMES.CART_CHECKOUT,
       ),
       queueOptions: { durable: true },
       noAck: false, // MANUAL ack — the heart of the at-least-once guarantee
@@ -69,7 +70,7 @@ async function bootstrap(): Promise<void> {
       urls: [config.getOrThrow<string>('RABBITMQ_URL')],
       queue: config.get<string>(
         'RABBITMQ_PAYMENT_COMPLETED_QUEUE',
-        'payment_completed_queue',
+        QUEUE_NAMES.PAYMENT_COMPLETED,
       ),
       queueOptions: { durable: true },
       noAck: false,

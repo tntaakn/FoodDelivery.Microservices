@@ -62,10 +62,13 @@ export async function startKeycloakAuth(
   const session: OidcSession = { state, codeVerifier, appRole, returnPath };
   sessionStorage.setItem(OIDC_SESSION_KEY, JSON.stringify(session));
 
-  if (mode === 'login') {
-    // Clear any browser Keycloak SSO session first so the user can switch
-    // accounts. Passing id_token_hint makes Keycloak log out silently instead
-    // of showing the "Do you want to log out?" confirmation page.
+  if (mode === 'login' && idTokenHint) {
+    // We still hold an id_token, so clear the browser Keycloak SSO session first
+    // (lets the user switch accounts). id_token_hint makes this logout SILENT.
+    // When there is NO id_token_hint we MUST NOT take this hop: Keycloak would
+    // show its "Do you want to log out?" confirmation page (the "phải đăng xuất
+    // rồi mới đăng nhập lại được" bug). Instead we go straight to the authorize
+    // endpoint, where `prompt=login` already forces a fresh credential prompt.
     window.location.assign(logoutUrl(loginContinueUrl(), idTokenHint));
     return;
   }
@@ -241,6 +244,13 @@ function authUserFromToken(token: TokenResponse, previous?: AuthUser): AuthUser 
     refreshToken: token.refresh_token ?? previous?.refreshToken,
     idToken: token.id_token ?? previous?.idToken,
     accessTokenExpiresAt: accessTokenExpiresAt(token, claims),
+    // Resource-ownership: a restaurant operator's single restaurant, mapped from
+    // the Keycloak `restaurant_id` user-attribute claim. Binds the restaurant
+    // console to one restaurant. Absent for non-restaurant accounts.
+    restaurantId:
+      firstString(claims.restaurant_id, claims.restaurantId) ??
+      previous?.restaurantId ??
+      undefined,
   };
 }
 

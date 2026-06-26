@@ -7,6 +7,7 @@ import {
   type OrderCreatedEvent,
   type OrderStatusChangedEvent,
 } from '@food-delivery/shared-events';
+import { QUEUE_NAMES } from '@food-delivery/shared-messaging';
 import { consumeWithRetry } from '../../../common/messaging/consume-with-retry';
 import { isTransientDbError } from '../../../common/messaging/transient-error';
 import { RabbitGateway } from '../../../infrastructure/messaging/rabbit.gateway';
@@ -24,7 +25,7 @@ export class SyncOrderSnapshotController {
   ) {
     this.queue = config.get<string>(
       'RABBITMQ_USER_PROFILE_QUEUE',
-      'user_profile_queue',
+      QUEUE_NAMES.USER_PROFILE,
     );
   }
 

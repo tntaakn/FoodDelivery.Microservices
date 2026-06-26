@@ -24,9 +24,6 @@ interface StoreState {
   /* identity */
   auth: AuthUser | null;
 
-  /* restaurant console context */
-  selectedRestaurantId: string | null;
-
   /* observability */
   activity: ActivityEntry[];
   serviceStatus: Record<string, ServiceStatus>;
@@ -44,7 +41,6 @@ interface StoreState {
   login: (user: AuthUser) => void;
   logout: () => void;
   refreshAuth: () => Promise<AuthUser | null>;
-  setSelectedRestaurant: (id: string | null) => void;
   clearActivity: () => void;
   toast: (kind: ToastKind, message: string) => void;
   dismissToast: (id: string) => void;
@@ -77,7 +73,6 @@ export const useStore = create<StoreState>()(
       return {
         gatewayUrl: import.meta.env.VITE_GATEWAY_URL ?? DEFAULT_GATEWAY_URL,
         auth: null,
-        selectedRestaurantId: null,
         activity: [],
         serviceStatus: {},
         pulses: {},
@@ -129,8 +124,6 @@ export const useStore = create<StoreState>()(
           return refreshInFlight;
         },
 
-        setSelectedRestaurant: (selectedRestaurantId) => set({ selectedRestaurantId }),
-
         clearActivity: () => set({ activity: [] }),
 
         toast: (kind, message) =>
@@ -172,7 +165,6 @@ export const useStore = create<StoreState>()(
       partialize: (s) => ({
         gatewayUrl: s.gatewayUrl,
         auth: s.auth,
-        selectedRestaurantId: s.selectedRestaurantId,
       }),
     },
   ),

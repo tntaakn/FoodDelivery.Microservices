@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { QUEUE_NAMES } from '@food-delivery/shared-messaging';
 import { CartEventPublisher } from './cart-event.publisher';
 import { RABBIT_CONSUMER_QUEUES, RabbitGateway } from './rabbit.gateway';
 
@@ -17,7 +18,7 @@ import { RABBIT_CONSUMER_QUEUES, RabbitGateway } from './rabbit.gateway';
       provide: RABBIT_CONSUMER_QUEUES,
       inject: [ConfigService],
       useFactory: (config: ConfigService): string[] => [
-        config.get<string>('RABBITMQ_MENU_ITEM_UPDATED_QUEUE', 'menu_item_updated_queue'),
+        config.get<string>('RABBITMQ_MENU_ITEM_UPDATED_QUEUE', QUEUE_NAMES.MENU_ITEM_UPDATED),
       ],
     },
     RabbitGateway,

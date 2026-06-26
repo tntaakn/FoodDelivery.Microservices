@@ -2,6 +2,7 @@ import { Logger, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { type MicroserviceOptions, Transport } from '@nestjs/microservices';
+import { QUEUE_NAMES } from '@food-delivery/shared-messaging';
 import { AppModule } from './app.module';
 import { DomainExceptionFilter } from './common/filters/domain-exception.filter';
 import { parseIntEnv } from './common/util/parse-int-env';
@@ -53,7 +54,7 @@ async function bootstrap(): Promise<void> {
       urls: [config.getOrThrow<string>('RABBITMQ_URL')],
       queue: config.get<string>(
         'RABBITMQ_MENU_ITEM_UPDATED_QUEUE',
-        'menu_item_updated_queue',
+        QUEUE_NAMES.MENU_ITEM_UPDATED,
       ),
       queueOptions: { durable: true },
       noAck: false,

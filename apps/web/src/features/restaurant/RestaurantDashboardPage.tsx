@@ -2,7 +2,7 @@ import {
   ChefHat,
   CheckCircle2,
   Clock,
-  Plus,
+  Store,
   Truck,
   Wallet,
 } from 'lucide-react';
@@ -14,10 +14,7 @@ import {
   CardBody,
   CardHeader,
   EmptyState,
-  Field,
-  Input,
   LoadingBlock,
-  Modal,
   PageHeader,
   Stat,
   StatusBadge,
@@ -28,40 +25,32 @@ import { formatVnd } from '@/lib/money';
 import { OrderStatus, type AdminOrderView } from '@/lib/types';
 import { isApiError } from '@/services/context';
 import { useStore } from '@/store/useStore';
-import { RestaurantSelect, useRestaurants } from './shared';
+import { useOwnRestaurant } from './shared';
 
 export function RestaurantDashboardPage() {
   const client = useStore((s) => s.client);
   const toast = useStore((s) => s.toast);
 
-  const { restaurants, loading: loadingList, selectedRestaurantId, setSelectedRestaurant, reload } =
-    useRestaurants();
+  const { restaurantId, restaurant, loading: loadingList } = useOwnRestaurant();
 
   const [orders, setOrders] = useState<AdminOrderView[]>([]);
   const [loadingOrders, setLoadingOrders] = useState(false);
 
-  // Create-restaurant modal state.
-  const [createOpen, setCreateOpen] = useState(false);
-  const [name, setName] = useState('');
-  const [address, setAddress] = useState('');
-  const [phone, setPhone] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-
   const loadOrders = useCallback(async () => {
-    if (!selectedRestaurantId) {
+    if (!restaurantId) {
       setOrders([]);
       return;
     }
     setLoadingOrders(true);
     try {
-      setOrders(await client.listOrdersByRestaurant(selectedRestaurantId));
+      setOrders(await client.listOrdersByRestaurant(restaurantId));
     } catch (e) {
       if (isApiError(e)) toast('error', e.message);
       else toast('error', 'Có lỗi xảy ra');
     } finally {
       setLoadingOrders(false);
     }
-  }, [client, selectedRestaurantId, toast]);
+  }, [client, restaurantId, toast]);
 
   useEffect(() => {
     void loadOrders();
@@ -89,72 +78,23 @@ export function RestaurantDashboardPage() {
     [orders],
   );
 
-  const closeCreate = () => {
-    setCreateOpen(false);
-    setName('');
-    setAddress('');
-    setPhone('');
-  };
-
-  const submitCreate = async () => {
-    const trimmed = name.trim();
-    if (!trimmed) {
-      toast('error', 'Vui lòng nhập tên nhà hàng.');
-      return;
-    }
-    setSubmitting(true);
-    try {
-      const { id } = await client.createRestaurant({
-        name: trimmed,
-        address: address.trim() || undefined,
-        phone: phone.trim() || undefined,
-      });
-      await reload();
-      setSelectedRestaurant(id);
-      toast('success', 'Đã tạo nhà hàng mới.');
-      closeCreate();
-    } catch (e) {
-      if (isApiError(e)) toast('error', e.message);
-      else toast('error', 'Có lỗi xảy ra');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   return (
     <div>
       <PageHeader
         icon={<ChefHat className="h-5 w-5" />}
         title="Tổng quan nhà hàng"
-        subtitle="Theo dõi đơn hàng và doanh thu của nhà hàng đang chọn."
-        actions={
-          <>
-            <RestaurantSelect
-              restaurants={restaurants}
-              value={selectedRestaurantId}
-              onChange={setSelectedRestaurant}
-            />
-            <Button variant="outline" onClick={() => setCreateOpen(true)}>
-              <Plus className="h-4 w-4" />
-              Tạo nhà hàng
-            </Button>
-          </>
+        subtitle={
+          restaurant ? `Đơn hàng và doanh thu của ${restaurant.name}.` : 'Theo dõi đơn hàng và doanh thu.'
         }
       />
 
       {loadingList ? (
         <LoadingBlock label="Đang tải nhà hàng…" />
-      ) : restaurants.length === 0 ? (
+      ) : !restaurantId ? (
         <EmptyState
-          icon={<ChefHat className="h-10 w-10" />}
-          title="Chưa có nhà hàng nào"
-          description="Tạo nhà hàng đầu tiên để bắt đầu quản lý thực đơn và đơn hàng."
-          action={
-            <Button onClick={() => setCreateOpen(true)}>
-              <Plus className="h-4 w-4" />
-              Tạo nhà hàng
-            </Button>
-          }
+          icon={<Store className="h-10 w-10" />}
+          title="Tài khoản chưa gắn nhà hàng"
+          description="Tài khoản nhà hàng này chưa được gán nhà hàng nào (thiếu claim restaurant_id). Liên hệ quản trị viên để được cấp quyền."
         />
       ) : (
         <>
@@ -238,47 +178,6 @@ export function RestaurantDashboardPage() {
           </Card>
         </>
       )}
-
-      <Modal
-        open={createOpen}
-        onClose={closeCreate}
-        title="Tạo nhà hàng"
-        footer={
-          <>
-            <Button variant="ghost" onClick={closeCreate}>
-              Hủy
-            </Button>
-            <Button onClick={submitCreate} loading={submitting}>
-              Tạo nhà hàng
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-3">
-          <Field label="Tên nhà hàng" required>
-            <Input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="VD: Phở Hà Nội"
-              autoFocus
-            />
-          </Field>
-          <Field label="Địa chỉ">
-            <Input
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-              placeholder="VD: 12 Lê Lợi, Quận 1"
-            />
-          </Field>
-          <Field label="Số điện thoại">
-            <Input
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="VD: 0901234567"
-            />
-          </Field>
-        </div>
-      </Modal>
     </div>
   );
 }

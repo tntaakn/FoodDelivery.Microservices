@@ -6,6 +6,7 @@ import {
   EVENT_PATTERNS,
   type PaymentCompletedEvent,
 } from '@food-delivery/shared-events';
+import { QUEUE_NAMES } from '@food-delivery/shared-messaging';
 import { consumeWithRetry } from '../../../common/messaging/consume-with-retry';
 import { isTransientDbError } from '../../../common/messaging/transient-error';
 import { RabbitGateway } from '../../../infrastructure/messaging/rabbit.gateway';
@@ -23,7 +24,7 @@ export class ProcessPaymentCompletedController {
   ) {
     this.queue = config.get<string>(
       'RABBITMQ_PAYMENT_COMPLETED_QUEUE',
-      'payment_completed_queue',
+      QUEUE_NAMES.PAYMENT_COMPLETED,
     );
   }
 

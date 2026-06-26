@@ -4,6 +4,7 @@ import {
   type CartCheckoutEvent,
   EVENT_PATTERNS,
 } from '@food-delivery/shared-events';
+import { QUEUE_NAMES } from '@food-delivery/shared-messaging';
 import { toMessage } from '../../common/util/to-message';
 import { RabbitGateway } from './rabbit.gateway';
 
@@ -27,7 +28,7 @@ export class CartEventPublisher {
   ) {
     this.queue = config.get<string>(
       'RABBITMQ_CART_CHECKOUT_QUEUE',
-      'cart_checkout_queue',
+      QUEUE_NAMES.CART_CHECKOUT,
     );
   }
 

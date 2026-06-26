@@ -5,7 +5,7 @@ import {
   EVENT_PATTERNS,
   type MenuItemUpdatedEvent,
 } from '@food-delivery/shared-events';
-import type { OutboxMessageInput } from '@food-delivery/shared-messaging';
+import { type OutboxMessageInput, QUEUE_NAMES } from '@food-delivery/shared-messaging';
 
 /**
  * Builds the Outbox row for `menu.item.updated`, tagged with the queue
@@ -19,7 +19,7 @@ export class RestaurantOutboxFactory {
   constructor(config: ConfigService) {
     this.menuItemUpdatedQueue = config.get<string>(
       'RABBITMQ_MENU_ITEM_UPDATED_QUEUE',
-      'menu_item_updated_queue',
+      QUEUE_NAMES.MENU_ITEM_UPDATED,
     );
   }
 

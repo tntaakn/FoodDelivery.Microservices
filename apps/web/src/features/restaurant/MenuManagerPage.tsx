@@ -17,7 +17,7 @@ import { formatVnd } from '@/lib/money';
 import type { MenuView } from '@/lib/types';
 import { isApiError } from '@/services/context';
 import { useStore } from '@/store/useStore';
-import { RestaurantSelect, useRestaurants } from './shared';
+import { useOwnRestaurant } from './shared';
 
 /** Parse a VND string into a non-negative integer, or null if invalid. */
 function parsePrice(raw: string): number | null {
@@ -31,8 +31,7 @@ export function MenuManagerPage() {
   const client = useStore((s) => s.client);
   const toast = useStore((s) => s.toast);
 
-  const { restaurants, loading: loadingList, selectedRestaurantId, setSelectedRestaurant } =
-    useRestaurants();
+  const { restaurantId, loading: loadingList } = useOwnRestaurant();
 
   const [menus, setMenus] = useState<MenuView[]>([]);
   const [loadingMenus, setLoadingMenus] = useState(false);
@@ -59,20 +58,20 @@ export function MenuManagerPage() {
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
   const loadMenus = useCallback(async () => {
-    if (!selectedRestaurantId) {
+    if (!restaurantId) {
       setMenus([]);
       return;
     }
     setLoadingMenus(true);
     try {
-      setMenus(await client.getMenus(selectedRestaurantId));
+      setMenus(await client.getMenus(restaurantId));
     } catch (e) {
       if (isApiError(e)) toast('error', e.message);
       else toast('error', 'Có lỗi xảy ra');
     } finally {
       setLoadingMenus(false);
     }
-  }, [client, selectedRestaurantId, toast]);
+  }, [client, restaurantId, toast]);
 
   useEffect(() => {
     void loadMenus();
@@ -84,7 +83,7 @@ export function MenuManagerPage() {
   };
 
   const submitMenu = async () => {
-    if (!selectedRestaurantId) return;
+    if (!restaurantId) return;
     const trimmed = menuName.trim();
     if (!trimmed) {
       toast('error', 'Vui lòng nhập tên thực đơn.');
@@ -92,7 +91,7 @@ export function MenuManagerPage() {
     }
     setSavingMenu(true);
     try {
-      await client.createMenu(selectedRestaurantId, { name: trimmed });
+      await client.createMenu(restaurantId, { name: trimmed });
       await loadMenus();
       toast('success', 'Đã thêm thực đơn.');
       closeMenuModal();
@@ -113,7 +112,7 @@ export function MenuManagerPage() {
   };
 
   const submitItem = async () => {
-    if (!selectedRestaurantId || !itemMenuId) return;
+    if (!restaurantId || !itemMenuId) return;
     const trimmed = itemName.trim();
     if (!trimmed) {
       toast('error', 'Vui lòng nhập tên món.');
@@ -126,7 +125,7 @@ export function MenuManagerPage() {
     }
     setSavingItem(true);
     try {
-      await client.createMenuItem(selectedRestaurantId, itemMenuId, {
+      await client.createMenuItem(restaurantId, itemMenuId, {
         name: trimmed,
         description: itemDesc.trim() || undefined,
         priceMinor: price,
@@ -149,7 +148,7 @@ export function MenuManagerPage() {
   };
 
   const submitPrice = async () => {
-    if (!selectedRestaurantId || !editing) return;
+    if (!restaurantId || !editing) return;
     const price = parsePrice(editPrice);
     if (price === null) {
       toast('error', 'Giá phải là số nguyên không âm.');
@@ -157,7 +156,7 @@ export function MenuManagerPage() {
     }
     setSavingPrice(true);
     try {
-      await client.updateMenuItemPrice(selectedRestaurantId, editing.menuId, editing.itemId, price);
+      await client.updateMenuItemPrice(restaurantId, editing.menuId, editing.itemId, price);
       await loadMenus();
       toast('success', 'Đã cập nhật giá.');
       setEditing(null);
@@ -170,10 +169,10 @@ export function MenuManagerPage() {
   };
 
   const toggle = async (menuId: string, itemId: string, next: boolean) => {
-    if (!selectedRestaurantId) return;
+    if (!restaurantId) return;
     setTogglingId(itemId);
     try {
-      await client.toggleAvailability(selectedRestaurantId, menuId, itemId, next);
+      await client.toggleAvailability(restaurantId, menuId, itemId, next);
       await loadMenus();
       toast('success', next ? 'Đã bật bán món.' : 'Đã tạm ẩn món.');
     } catch (e) {
@@ -191,31 +190,24 @@ export function MenuManagerPage() {
         title="Quản lý thực đơn"
         subtitle="Tạo thực đơn, thêm món, đổi giá và bật/tắt bán món."
         actions={
-          <>
-            <RestaurantSelect
-              restaurants={restaurants}
-              value={selectedRestaurantId}
-              onChange={setSelectedRestaurant}
-            />
-            <Button
-              variant="outline"
-              disabled={!selectedRestaurantId}
-              onClick={() => setMenuOpen(true)}
-            >
-              <Plus className="h-4 w-4" />
-              Thêm thực đơn
-            </Button>
-          </>
+          <Button
+            variant="outline"
+            disabled={!restaurantId}
+            onClick={() => setMenuOpen(true)}
+          >
+            <Plus className="h-4 w-4" />
+            Thêm thực đơn
+          </Button>
         }
       />
 
       {loadingList || loadingMenus ? (
         <LoadingBlock label="Đang tải thực đơn…" />
-      ) : restaurants.length === 0 ? (
+      ) : !restaurantId ? (
         <EmptyState
           icon={<UtensilsCrossed className="h-10 w-10" />}
-          title="Chưa có nhà hàng nào"
-          description="Tạo nhà hàng ở trang Tổng quan trước khi quản lý thực đơn."
+          title="Tài khoản chưa gắn nhà hàng"
+          description="Tài khoản nhà hàng này chưa được gán nhà hàng nào. Liên hệ quản trị viên."
         />
       ) : menus.length === 0 ? (
         <EmptyState

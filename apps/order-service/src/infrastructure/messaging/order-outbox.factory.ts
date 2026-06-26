@@ -6,7 +6,7 @@ import {
   EVENT_PATTERNS,
   type OrderClosedEvent,
 } from '@food-delivery/shared-events';
-import type { OutboxMessageInput } from '@food-delivery/shared-messaging';
+import { type OutboxMessageInput, QUEUE_NAMES } from '@food-delivery/shared-messaging';
 import type { OrderStatus } from '@food-delivery/shared-types';
 import type { Order } from '../../domain/order/order.entity';
 import {
@@ -32,11 +32,11 @@ export class OrderOutboxFactory {
   constructor(config: ConfigService) {
     this.userProfileQueue = config.get<string>(
       'RABBITMQ_USER_PROFILE_QUEUE',
-      'user_profile_queue',
+      QUEUE_NAMES.USER_PROFILE,
     );
     this.chatLifecycleQueue = config.get<string>(
       'RABBITMQ_CHAT_LIFECYCLE_QUEUE',
-      'chat_lifecycle_queue',
+      QUEUE_NAMES.CHAT_LIFECYCLE,
     );
   }
 

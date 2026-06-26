@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { QUEUE_NAMES } from '@food-delivery/shared-messaging';
 import { OrderOutboxFactory } from './order-outbox.factory';
 import { OutboxRelay } from './outbox-relay';
 import { RABBIT_CONSUMER_QUEUES, RabbitGateway } from './rabbit.gateway';
@@ -21,8 +22,8 @@ import { RABBIT_CONSUMER_QUEUES, RabbitGateway } from './rabbit.gateway';
       provide: RABBIT_CONSUMER_QUEUES,
       inject: [ConfigService],
       useFactory: (config: ConfigService): string[] => [
-        config.get<string>('RABBITMQ_CART_CHECKOUT_QUEUE', 'cart_checkout_queue'),
-        config.get<string>('RABBITMQ_PAYMENT_COMPLETED_QUEUE', 'payment_completed_queue'),
+        config.get<string>('RABBITMQ_CART_CHECKOUT_QUEUE', QUEUE_NAMES.CART_CHECKOUT),
+        config.get<string>('RABBITMQ_PAYMENT_COMPLETED_QUEUE', QUEUE_NAMES.PAYMENT_COMPLETED),
       ],
     },
     RabbitGateway,

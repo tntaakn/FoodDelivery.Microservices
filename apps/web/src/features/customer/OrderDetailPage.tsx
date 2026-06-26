@@ -1,6 +1,6 @@
 import { ArrowLeft, Banknote, CreditCard, MapPin, MessageCircle, Package, Star, XCircle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Badge,
   Button,
@@ -32,6 +32,7 @@ export function OrderDetailPage() {
   const navigate = useNavigate();
   const client = useStore((s) => s.client);
   const toast = useStore((s) => s.toast);
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [order, setOrder] = useState<OrderDetailView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -70,6 +71,26 @@ export function OrderDetailPage() {
       aliveRef.current = false;
     };
   }, [load]);
+
+  // VNPay return: the payment-service redirects back here with `paymentStatus`.
+  // The return already reconciled the order server-side (idempotent), so we just
+  // surface the result, clean the URL (so a refresh doesn't re-toast), and reload.
+  useEffect(() => {
+    const paymentStatus = searchParams.get('paymentStatus');
+    if (!paymentStatus) return;
+    if (paymentStatus === 'success') {
+      toast('success', 'Thanh toán VNPay thành công. Đơn của bạn đang được xử lý.');
+    } else if (paymentStatus === 'failed') {
+      toast('error', 'Thanh toán VNPay chưa hoàn tất hoặc đã bị huỷ.');
+    } else if (paymentStatus === 'invalid') {
+      toast('error', 'Chữ ký giao dịch VNPay không hợp lệ.');
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete('paymentStatus');
+    next.delete('paymentProvider');
+    setSearchParams(next, { replace: true });
+    void load();
+  }, [searchParams, setSearchParams, toast, load]);
 
   // Realtime polling while the order is not terminal (silent refresh, no spinner).
   // Keyed only on terminality so a poll's state update doesn't reset the interval.
@@ -278,6 +299,12 @@ export function OrderDetailPage() {
                   <Banknote className="h-4 w-4 text-slate-400" />
                 )}
                 {order.paymentMethod === PaymentMethod.VNPAY ? 'VNPay' : 'COD'}
+                {order.paymentMethod === PaymentMethod.VNPAY &&
+                  order.status !== OrderStatus.CANCELLED && (
+                    <Badge tone={order.status === OrderStatus.PENDING ? 'amber' : 'emerald'} dot>
+                      {order.status === OrderStatus.PENDING ? 'Chờ thanh toán' : 'Đã thanh toán'}
+                    </Badge>
+                  )}
               </span>
             </div>
             <div className="flex items-start justify-between gap-4">

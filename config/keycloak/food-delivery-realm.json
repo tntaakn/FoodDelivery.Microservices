@@ -8,6 +8,10 @@
   "resetPasswordAllowed": false,
   "editUsernameAllowed": false,
   "defaultRoles": ["customer"],
+  "accessTokenLifespan": 900,
+  "ssoSessionIdleTimeout": 3600,
+  "ssoSessionMaxLifespan": 36000,
+  "offlineSessionIdleTimeout": 2592000,
   "roles": {
     "realm": [
       {
@@ -118,6 +122,63 @@
       "email": "pho@demo.vn",
       "attributes": {
         "restaurantId": ["d1beac85-5329-47db-9029-ced5cb32d868"]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "restaurant123",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["restaurant"]
+    },
+    {
+      "username": "buncha",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Bun Cha",
+      "lastName": "Ha Noi",
+      "email": "buncha@demo.vn",
+      "attributes": {
+        "restaurantId": ["355ecaf8-4a92-4bee-9793-3d0382bad063"]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "restaurant123",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["restaurant"]
+    },
+    {
+      "username": "comtam",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Com Tam",
+      "lastName": "Sai Gon",
+      "email": "comtam@demo.vn",
+      "attributes": {
+        "restaurantId": ["83437107-7bd1-4821-a0cb-f92ff779dee2"]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "restaurant123",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["restaurant"]
+    },
+    {
+      "username": "pizzaforno",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Pizza",
+      "lastName": "Forno",
+      "email": "pizzaforno@demo.vn",
+      "attributes": {
+        "restaurantId": ["dd29e2ba-29cf-4414-92b6-6045cad29ae9"]
       },
       "credentials": [
         {

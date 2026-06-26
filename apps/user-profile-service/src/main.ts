@@ -2,6 +2,7 @@ import { Logger, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { type MicroserviceOptions, Transport } from '@nestjs/microservices';
+import { QUEUE_NAMES } from '@food-delivery/shared-messaging';
 import { AppModule } from './app.module';
 import { PrismaExceptionFilter } from './common/filters/prisma-exception.filter';
 import { parseIntEnv } from './common/util/parse-int-env';
@@ -28,7 +29,7 @@ async function bootstrap(): Promise<void> {
       urls: [config.getOrThrow<string>('RABBITMQ_URL')],
       queue: config.get<string>(
         'RABBITMQ_USER_PROFILE_QUEUE',
-        'user_profile_queue',
+        QUEUE_NAMES.USER_PROFILE,
       ),
       queueOptions: { durable: true },
       noAck: false,

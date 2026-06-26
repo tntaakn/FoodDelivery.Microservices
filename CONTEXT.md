@@ -76,8 +76,15 @@ Dev credentials:
 - Keycloak sample users:
   - `admin` / `admin123` -> role `admin`
   - `lan` / `customer123` -> role `customer`
-  - `pho1979` / `restaurant123` -> role `restaurant`
+  - `pho1979` / `restaurant123` -> role `restaurant` (owns **Pho 1979**)
+  - `buncha` / `restaurant123` -> role `restaurant` (owns **Bun Cha Ha Noi**)
+  - `comtam` / `restaurant123` -> role `restaurant` (owns **Com Tam Sai Gon**)
+  - `pizzaforno` / `restaurant123` -> role `restaurant` (owns **Pizza Forno**)
   - `shipperhung` / `shipper123` -> role `shipper`
+  - Each restaurant account carries a `restaurant_id` claim bound to its
+    restaurant; the restaurant console is locked to that one restaurant (it
+    only sees/manages its own orders + menu). To demo fulfilling an order, log
+    in as the operator of the restaurant the customer ordered from.
 - Compose gateway `JWT_SECRET`: `dev-only-secret-change-me-2026` (legacy env;
   frontend login does not use it)
 
@@ -404,8 +411,10 @@ on:
 - Ownership source: Keycloak user attribute `restaurantId` → token claim
   `restaurant_id` (protocol mapper on client `food-delivery-web`) → gateway
   extracts it and injects the trusted `x-restaurant-id` header (stripping any
-  client-sent copy). Seed user `pho1979` is mapped to restaurant
-  `d1beac85-5329-47db-9029-ced5cb32d868` (Pho 1979).
+  client-sent copy). **Every restaurant now has its own operator account** mapped
+  to its UUID: `pho1979`→`d1beac85…`, `buncha`→`355ecaf8…`, `comtam`→`83437107…`,
+  `pizzaforno`→`dd29e2ba…`. (See the dedicated section below for the full set of
+  ownership/VNPay/login fixes added on top of this pass.)
 - **`MenuItemUpdatedEvent` wired**: restaurant-service emits it (transactionally)
   on price/availability change; cart-service is now a HYBRID app consuming
   `menu_item_updated_queue`. `Cart.applyMenuItemUpdate` drops a line that went
@@ -431,7 +440,52 @@ migrations are applied by each image's `prisma migrate deploy` on boot.)
 - restaurant-service: `RABBITMQ_MENU_ITEM_UPDATED_QUEUE`,
   `RABBITMQ_PUBLISH_TIMEOUT_MS`, `OUTBOX_POLL_INTERVAL_MS`.
 - cart-service: `RABBITMQ_MENU_ITEM_UPDATED_QUEUE`, `RABBITMQ_PREFETCH`.
-- payment-service: `VNPAY_EXPIRE_MINUTES` now `10`.
+- payment-service: `VNPAY_EXPIRE_MINUTES` now `10`; `CUSTOMER_APP_URL` now
+  overridable (`${CUSTOMER_APP_URL:-http://localhost:3001}`) for deploys.
+
+## 2026-06-26 follow-up: per-restaurant ownership, VNPay reconcile, login, queue contract
+
+Bug-fix pass on top of the reliability pass above. Verified at runtime with REAL
+Keycloak tokens (see REPORT.md appendix). Lint clean across all 8 workspaces; web
+builds.
+
+- **Per-restaurant operator accounts + UI lock.** The realm now seeds one
+  `restaurant`-role account per seeded restaurant (`pho1979`, `buncha`, `comtam`,
+  `pizzaforno`), each with a `restaurant_id` attribute. The frontend reads
+  `restaurant_id` into `auth.restaurantId` (`lib/keycloak.ts`), and the restaurant
+  console (`features/restaurant/*` + restaurant chat) is **bound to that one
+  restaurant** — the cross-restaurant switcher/dropdown is gone (`useOwnRestaurant`
+  replaces `useRestaurants`; the unused store `selectedRestaurantId` was removed).
+- **Backend ownership enforcement.** `GET /orders/restaurant/:id` and the order
+  status/cancel path require `x-restaurant-id` to match (admin overrides). New
+  `restaurant-service` ownership (`assertOwnsRestaurant` + identity decorators)
+  guards every menu write (create-menu, create-item, update-price,
+  update-availability). This fixes the "restaurant clicks confirm → 403" bug,
+  which was caused by the operator viewing another restaurant's orders.
+- **VNPay completes on return (deploy + localhost).** `vnpay-return.controller.ts`
+  now verifies the signature and runs the same `HandleVnpayIpnCommand` (publish
+  `payment.completed`, idempotent) before redirecting with `paymentStatus`. The
+  IPN remains authoritative in production; the return path lets a paid order leave
+  `PENDING` even on localhost (where VNPay's IPN can't reach the host). The order
+  detail page reads `paymentStatus`, toasts the result, and shows a "Đã thanh
+  toán" badge once a VNPAY order is no longer PENDING.
+- **Login/session fixes.** The realm sets token lifespans (`accessTokenLifespan`
+  900s, `ssoSessionIdleTimeout` 3600s, max 36000s) so idle/backgrounded tabs are
+  not logged out prematurely. The login flow no longer forces a Keycloak
+  logout-hop when there is no `id_token_hint` (which showed Keycloak's logout
+  confirmation page — the "must log out before logging in again" bug); it relies
+  on `prompt=login` instead.
+- **Queue-name contract.** `@food-delivery/shared-messaging` now exports
+  `QUEUE_NAMES` (the 5 business queues), `ALL_QUEUE_NAMES`, and `topologyFor()`.
+  Every service takes its queue-name default from `QUEUE_NAMES` (env still
+  overrides); DLQ/retry names are derived from it.
+
+### Reset requirement (unchanged)
+
+The realm changed again (3 new accounts + token lifespans), so a one-time
+`docker compose down -v && docker compose up -d --build` is required for Keycloak
+to re-import it. Seed restaurant UUIDs are fixed, so the `restaurant_id`
+attributes stay valid across resets.
 
 ## Backend Decisions
 
@@ -794,11 +848,13 @@ when changing seeded realm users/roles/clients locally.
 
 ## Known Gaps
 
-- Resource ownership IS now modeled for restaurants (Keycloak `restaurantId`
-  attribute → `restaurant_id` claim → trusted `x-restaurant-id`; per-order checks
-  in order/chat) and shippers (assigned-shipper checks). Still missing: a
-  persisted shipper ROSTER (shippers are one seeded account, first-come
-  assignment) and production identity-provider hardening.
+- Resource ownership is fully modeled for restaurants: every restaurant has its
+  own Keycloak operator account (`restaurant_id` claim → trusted
+  `x-restaurant-id`), and ownership is enforced on the order board, order
+  status/cancel, AND every menu write — plus the per-order checks in order/chat
+  and assigned-shipper checks. Still missing: a persisted shipper ROSTER (shippers
+  are one seeded account, first-come assignment) and production identity-provider
+  hardening (the realm is a demo realm).
 - Reviews remain simulated in the frontend apps.
 - Chat is persisted and lifecycle-managed through chat-service but still lacks
   WebSocket/SSE, unread counts, attachments, and moderation. Restaurant access is
@@ -815,12 +871,15 @@ when changing seeded realm users/roles/clients locally.
 - Host-mode Prisma remains fragile until each service uses a separate Prisma
   generated client output directory.
 
-Resolved in the 2026-06-26 pass (see the dedicated section above): transactional
-outbox + confirmed relay (order, restaurant), publisher confirms on every
-producer, per-queue DLQ + exponential-backoff retry, VNPay-PENDING timeout saga
-compensation, the `Order` aggregate owning delivery/handoff state with optimistic
-concurrency, per-order resource ownership, and the `MenuItemUpdatedEvent`
-restaurant→cart flow.
+Resolved in the 2026-06-26 passes (see the dedicated sections above):
+transactional outbox + confirmed relay (order, restaurant), publisher confirms on
+every producer, per-queue DLQ + exponential-backoff retry, VNPay-PENDING timeout
+saga compensation, the `Order` aggregate owning delivery/handoff state with
+optimistic concurrency, the `MenuItemUpdatedEvent` restaurant→cart flow, AND (the
+follow-up pass) per-restaurant operator accounts + ownership on the order
+board/status/menu writes, VNPay completion on the signature-verified return URL
+(works on localhost + deploy), token-lifespan/login-flow fixes, and the
+`QUEUE_NAMES` queue-name contract.
 
 See `PLAN.md` for the feature and technology roadmap.
 

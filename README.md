@@ -151,8 +151,15 @@ Keycloak sample users:
 
 - `admin` / `admin123` -> `admin`
 - `lan` / `customer123` -> `customer`
-- `pho1979` / `restaurant123` -> `restaurant`
+- `pho1979` / `restaurant123` -> `restaurant` (owns Pho 1979)
+- `buncha` / `restaurant123` -> `restaurant` (owns Bun Cha Ha Noi)
+- `comtam` / `restaurant123` -> `restaurant` (owns Com Tam Sai Gon)
+- `pizzaforno` / `restaurant123` -> `restaurant` (owns Pizza Forno)
 - `shipperhung` / `shipper123` -> `shipper`
+
+Each restaurant account is bound to one restaurant via its `restaurant_id` claim;
+the restaurant app only shows and manages that restaurant's orders and menu. To
+fulfill an order, log in as the operator of the restaurant it was placed at.
 
 ## Quick Start
 
@@ -198,14 +205,18 @@ Keycloak identity to `user-profile-service` through the gateway.
 
 The session stays alive on its own: a background timer refreshes the access
 token shortly before it expires, which also keeps the Keycloak SSO session from
-idling out, so an active user is no longer logged out mid-session. Refresh
-failures only sign the user out on a definitive `invalid_grant`; transient
-network/timeout/5xx/429 errors keep the session and retry.
+idling out, so an active user is no longer logged out mid-session. The realm sets
+generous token lifespans (access token 15 min, SSO idle 1 hour) so idle or
+backgrounded tabs are not signed out prematurely. Refresh failures only sign the
+user out on a definitive `invalid_grant`; transient network/timeout/5xx/429
+errors keep the session and retry.
 
-Login and logout clear the Keycloak SSO session by passing the stored
-`id_token` as `id_token_hint`, so switching to a different account no longer
-forces the "Do you want to log out?" confirmation page. Logout also clears the
-SSO session so the next login is clean.
+Logging in goes straight to the Keycloak authorize endpoint with `prompt=login`
+(which forces a fresh credential prompt and supports switching accounts), so it
+no longer detours through a logout hop that could show Keycloak's "Do you want to
+log out?" confirmation page when no `id_token` is held — the cause of the
+previous "must log out before you can log in again" behavior. The explicit logout
+button still clears the SSO session (passing `id_token_hint` when available).
 
 The Keycloak callback has explicit error handling and a token-exchange timeout,
 so redirect/origin/role issues should render an error screen instead of hanging
@@ -238,10 +249,15 @@ These transitions are now enforced by the `Order` aggregate (with optimistic
 concurrency), and only the owning restaurant (matched by the trusted
 `x-restaurant-id` claim) or the assigned shipper may drive them.
 
-A VNPay order that is never paid (its IPN never arrives) no longer stays
-`PENDING` forever: a background sweep auto-cancels orders left unpaid past
-`ORDER_PAYMENT_TIMEOUT_MS` (default 10 minutes) and emits the cancellation
-events, so downstream read models and chats are reverted/closed.
+A paid VNPay order is completed by a `payment.completed` event published from
+**both** the server-to-server IPN (authoritative in production) and the
+signature-verified browser **return** URL (idempotent). The return path lets a
+paid order leave `PENDING` even on localhost, where VNPay cannot reach the host's
+IPN endpoint; the order detail page reads the `paymentStatus` and shows a "Đã
+thanh toán" badge. An order that is genuinely never paid no longer stays `PENDING`
+forever: a background sweep auto-cancels orders left unpaid past
+`ORDER_PAYMENT_TIMEOUT_MS` (default 10 minutes) and emits the cancellation events,
+so downstream read models and chats are reverted/closed.
 
 ## Useful Commands
 
@@ -273,7 +289,7 @@ config/
   keycloak/             Local realm import for Keycloak
 packages/
   shared-events/        Event contracts
-  shared-messaging/     RabbitMQ topology naming, retry/backoff policy, outbox contract
+  shared-messaging/     Queue-name contract (QUEUE_NAMES), DLQ/retry naming, backoff policy, outbox contract
   shared-types/         Shared runtime-safe types/constants
 docker-compose.yml      Backend services and infrastructure
 CONTEXT.md              Single source of project context and runbook notes
@@ -282,21 +298,25 @@ PLAN.md                 Roadmap, progress, and known gaps
 
 ## Current Limitations
 
-- Restaurant ownership is modeled via a Keycloak `restaurantId` attribute mapped
-  to the `restaurant_id` claim and enforced as per-order ownership. Shippers are
-  still a single seeded account with first-come assignment (no persisted roster).
+- Restaurant ownership is fully modeled: each restaurant has its own Keycloak
+  operator account (`restaurant_id` claim), and ownership is enforced on the order
+  board, order status/cancel, and every menu write. Shippers are still a single
+  seeded account with first-come assignment (no persisted roster).
 - Reviews remain simulated in the frontend apps.
 - Chat is persisted and lifecycle-managed, but realtime transport is still HTTP
   polling; WebSocket/SSE is planned.
 - System tracking is still an in-browser session visualizer, not a backend-wide
-  telemetry collector.
+  telemetry collector, and does not yet visualize the `menu_item_updated_queue` or
+  the DLQ/retry queues.
 - The frontend apps are not in Docker Compose yet.
 - There is no automated test suite yet.
 
-> Resolved in the 2026-06-26 reliability pass: transactional Outbox, Publisher
-> Confirms, dead-letter queues + backoff retries, VNPay-timeout saga
-> compensation, the `Order` aggregate owning delivery/handoff state, per-order
-> resource ownership, and the previously-unwired `MenuItemUpdatedEvent` flow.
-> See `CONTEXT.md` and `REPORT.md`.
+> Resolved in the 2026-06-26 passes: transactional Outbox, Publisher Confirms,
+> dead-letter queues + backoff retries, VNPay-timeout saga compensation, the
+> `Order` aggregate owning delivery/handoff state, the `MenuItemUpdatedEvent`
+> flow, and — in the follow-up pass — per-restaurant operator accounts with
+> board/order/menu ownership, VNPay completion on the verified return URL, the
+> login/token-lifespan fixes, and the `QUEUE_NAMES` queue-name contract. See
+> `CONTEXT.md` and `REPORT.md`.
 
 For detailed decisions, runbook notes, and troubleshooting, read `CONTEXT.md`.

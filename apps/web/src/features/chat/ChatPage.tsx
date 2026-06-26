@@ -17,7 +17,6 @@ import {
   Field,
   LoadingBlock,
   PageHeader,
-  Select,
   Textarea,
 } from '@/components/ui';
 import { APP_FLAVOR, type Tone } from '@/lib/constants';
@@ -55,8 +54,9 @@ export function ChatPage() {
   const client = useStore((s) => s.client);
   const auth = useStore((s) => s.auth);
   const toast = useStore((s) => s.toast);
-  const selectedRestaurantId = useStore((s) => s.selectedRestaurantId);
-  const setSelectedRestaurant = useStore((s) => s.setSelectedRestaurant);
+  // A restaurant operator is bound to the single restaurant their token owns
+  // (the Keycloak `restaurant_id` claim) — no cross-restaurant switcher.
+  const ownRestaurantId = auth?.restaurantId ?? null;
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [restaurants, setRestaurants] = useState<RestaurantListItem[]>([]);
@@ -101,20 +101,12 @@ export function ChatPage() {
     };
   }, [client, restaurantMode, toast]);
 
-  useEffect(() => {
-    if (!restaurantMode || restaurants.length === 0) return;
-    const valid =
-      selectedRestaurantId != null &&
-      restaurants.some((restaurant) => restaurant.id === selectedRestaurantId);
-    if (!valid) setSelectedRestaurant(restaurants[0].id);
-  }, [restaurantMode, restaurants, selectedRestaurantId, setSelectedRestaurant]);
-
-  const selectedRestaurant = useMemo(
-    () => restaurants.find((restaurant) => restaurant.id === selectedRestaurantId) ?? null,
-    [restaurants, selectedRestaurantId],
+  const ownRestaurant = useMemo(
+    () => restaurants.find((restaurant) => restaurant.id === ownRestaurantId) ?? null,
+    [restaurants, ownRestaurantId],
   );
 
-  const canLoadConversations = !restaurantMode || selectedRestaurantId != null;
+  const canLoadConversations = !restaurantMode || ownRestaurantId != null;
 
   const loadConversations = useCallback(
     async (showSpinner = false) => {
@@ -126,7 +118,7 @@ export function ChatPage() {
       if (showSpinner) setConversationsLoading(true);
       try {
         const data = await client.listConversations({
-          restaurantId: restaurantMode ? selectedRestaurantId ?? undefined : undefined,
+          restaurantId: restaurantMode ? ownRestaurantId ?? undefined : undefined,
         });
         if (aliveRef.current) setConversations(data);
       } catch (e) {
@@ -138,7 +130,7 @@ export function ChatPage() {
         if (showSpinner && aliveRef.current) setConversationsLoading(false);
       }
     },
-    [canLoadConversations, client, restaurantMode, selectedRestaurantId, toast],
+    [canLoadConversations, client, restaurantMode, ownRestaurantId, toast],
   );
 
   useEffect(() => {
@@ -229,23 +221,7 @@ export function ChatPage() {
       <PageHeader
         icon={<MessageCircle className="h-5 w-5" />}
         title="Tin nhắn"
-        subtitle={restaurantMode && selectedRestaurant ? selectedRestaurant.name : 'Các hội thoại theo đơn hàng.'}
-        actions={
-          restaurantMode && restaurants.length > 0 ? (
-            <Select
-              aria-label="Chọn nhà hàng"
-              className="min-w-48"
-              value={selectedRestaurantId ?? ''}
-              onChange={(event) => setSelectedRestaurant(event.target.value)}
-            >
-              {restaurants.map((restaurant) => (
-                <option key={restaurant.id} value={restaurant.id}>
-                  {restaurant.name}
-                </option>
-              ))}
-            </Select>
-          ) : undefined
-        }
+        subtitle={restaurantMode && ownRestaurant ? ownRestaurant.name : 'Các hội thoại theo đơn hàng.'}
       />
 
       {showRestaurantLoading ? (

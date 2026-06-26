@@ -311,7 +311,11 @@ services:
       # payment URL expires when/just-before the order auto-cancel sweep fires, so
       # a late payment is rejected by VNPay rather than racing the cancellation.
       VNPAY_EXPIRE_MINUTES: 10
-      CUSTOMER_APP_URL: http://localhost:3001
+      # Where VNPay's browser RETURN redirects the customer back to. Override with
+      # the deployed customer-app origin. The return endpoint also reconciles the
+      # order (idempotent), so payment completes even before VNPay's IPN arrives —
+      # important on localhost where the server-to-server IPN cannot reach this host.
+      CUSTOMER_APP_URL: ${CUSTOMER_APP_URL:-http://localhost:3001}
     ports:
       - "5004:5004"
     depends_on:

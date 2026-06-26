@@ -188,6 +188,12 @@ export interface AuthUser {
   /** Kept so logout/login can pass it as `id_token_hint` for a silent Keycloak logout. */
   idToken?: string;
   accessTokenExpiresAt?: number;
+  /**
+   * The restaurant this operator owns, from the Keycloak `restaurant_id` claim.
+   * Present only for `restaurant`-role accounts; it binds the restaurant console
+   * to a single restaurant (the operator never picks another restaurant).
+   */
+  restaurantId?: string;
 }
 
 export interface UserOrderStatsView {

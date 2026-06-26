@@ -4,6 +4,7 @@ import {
   EVENT_PATTERNS,
   type PaymentCompletedEvent,
 } from '@food-delivery/shared-events';
+import { QUEUE_NAMES } from '@food-delivery/shared-messaging';
 import { toMessage } from '../../common/util/to-message';
 import { RabbitGateway } from './rabbit.gateway';
 
@@ -24,7 +25,7 @@ export class PaymentEventPublisher {
   ) {
     this.queue = config.get<string>(
       'RABBITMQ_PAYMENT_COMPLETED_QUEUE',
-      'payment_completed_queue',
+      QUEUE_NAMES.PAYMENT_COMPLETED,
     );
   }
 

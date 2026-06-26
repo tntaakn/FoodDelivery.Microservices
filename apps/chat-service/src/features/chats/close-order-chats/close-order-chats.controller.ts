@@ -6,6 +6,7 @@ import {
   EVENT_PATTERNS,
   type OrderClosedEvent,
 } from '@food-delivery/shared-events';
+import { QUEUE_NAMES } from '@food-delivery/shared-messaging';
 import { consumeWithRetry } from '../../../common/messaging/consume-with-retry';
 import { isTransientDbError } from '../../../common/messaging/transient-error';
 import { RabbitGateway } from '../../../infrastructure/messaging/rabbit.gateway';
@@ -23,7 +24,7 @@ export class CloseOrderChatsController {
   ) {
     this.queue = config.get<string>(
       'RABBITMQ_CHAT_LIFECYCLE_QUEUE',
-      'chat_lifecycle_queue',
+      QUEUE_NAMES.CHAT_LIFECYCLE,
     );
   }
 

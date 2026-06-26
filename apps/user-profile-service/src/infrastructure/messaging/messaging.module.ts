@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { QUEUE_NAMES } from '@food-delivery/shared-messaging';
 import { RABBIT_CONSUMER_QUEUES, RabbitGateway } from './rabbit.gateway';
 
 /**
@@ -13,7 +14,7 @@ import { RABBIT_CONSUMER_QUEUES, RabbitGateway } from './rabbit.gateway';
       provide: RABBIT_CONSUMER_QUEUES,
       inject: [ConfigService],
       useFactory: (config: ConfigService): string[] => [
-        config.get<string>('RABBITMQ_USER_PROFILE_QUEUE', 'user_profile_queue'),
+        config.get<string>('RABBITMQ_USER_PROFILE_QUEUE', QUEUE_NAMES.USER_PROFILE),
       ],
     },
     RabbitGateway,

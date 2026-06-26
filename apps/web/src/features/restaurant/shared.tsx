@@ -1,72 +1,47 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Select } from '@/components/ui';
 import { isApiError } from '@/services/context';
 import { useStore } from '@/store/useStore';
 import type { RestaurantListItem } from '@/lib/types';
 
 /**
- * Loads the restaurant list and keeps `selectedRestaurantId` valid: if it is
- * null OR not in the loaded list, it defaults to the first restaurant. Shared by
- * all three restaurant-console screens.
+ * Resolves the SINGLE restaurant the signed-in operator owns, from the Keycloak
+ * `restaurant_id` claim (`auth.restaurantId`). The restaurant console is bound to
+ * this one restaurant: there is no cross-restaurant switcher, and the operator can
+ * neither view nor act on another restaurant's orders or menu (the backend also
+ * enforces this by resource-ownership).
+ *
+ * It loads the public restaurant list once, only to resolve the display name of
+ * the owned restaurant. `restaurantId` is null for an account with no claim.
  */
-export function useRestaurants() {
+export function useOwnRestaurant() {
   const client = useStore((s) => s.client);
   const toast = useStore((s) => s.toast);
-  const selectedRestaurantId = useStore((s) => s.selectedRestaurantId);
-  const setSelectedRestaurant = useStore((s) => s.setSelectedRestaurant);
+  const restaurantId = useStore((s) => s.auth?.restaurantId ?? null);
 
-  const [restaurants, setRestaurants] = useState<RestaurantListItem[]>([]);
+  const [restaurant, setRestaurant] = useState<RestaurantListItem | null>(null);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
+    if (!restaurantId) {
+      setRestaurant(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
-      setRestaurants(await client.listRestaurants());
+      const list = await client.listRestaurants();
+      setRestaurant(list.find((r) => r.id === restaurantId) ?? null);
     } catch (e) {
       if (isApiError(e)) toast('error', e.message);
       else toast('error', 'Có lỗi xảy ra');
     } finally {
       setLoading(false);
     }
-  }, [client, toast]);
+  }, [client, restaurantId, toast]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  // Keep the selection valid against the loaded list.
-  useEffect(() => {
-    if (restaurants.length === 0) return;
-    const valid = selectedRestaurantId != null && restaurants.some((r) => r.id === selectedRestaurantId);
-    if (!valid) setSelectedRestaurant(restaurants[0].id);
-  }, [restaurants, selectedRestaurantId, setSelectedRestaurant]);
-
-  return { restaurants, loading, selectedRestaurantId, setSelectedRestaurant, reload: load };
-}
-
-/** Header dropdown to switch the active restaurant. */
-export function RestaurantSelect({
-  restaurants,
-  value,
-  onChange,
-}: {
-  restaurants: RestaurantListItem[];
-  value: string | null;
-  onChange: (id: string) => void;
-}) {
-  if (restaurants.length === 0) return null;
-  return (
-    <Select
-      aria-label="Chọn nhà hàng"
-      className="min-w-48"
-      value={value ?? ''}
-      onChange={(e) => onChange(e.target.value)}
-    >
-      {restaurants.map((r) => (
-        <option key={r.id} value={r.id}>
-          {r.name}
-        </option>
-      ))}
-    </Select>
-  );
+  return { restaurantId, restaurant, loading, reload: load };
 }

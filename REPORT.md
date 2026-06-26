@@ -1,42 +1,64 @@
 # REPORT — Phân tích kiến trúc dự án FoodDelivery.Microservices
 
 > Báo cáo kỹ thuật chi tiết, biên soạn từ việc đọc trực tiếp mã nguồn (không suy diễn từ tài liệu).
-> Ngày biên soạn: 2026-06-25. Mọi đường dẫn file là tương đối từ thư mục gốc repository.
+> Biên soạn gốc 2026-06-25; **cập nhật toàn diện 2026-06-26** để khớp với trạng
+> thái hiện tại của mã nguồn (mọi mục dưới đây phản ánh code *sau* các đợt hardening,
+> không còn là ảnh chụp cũ). Mọi đường dẫn file là tương đối từ thư mục gốc repository.
 >
-> Phạm vi phân tích: 7 service backend (NestJS), 1 ứng dụng frontend (React/Vite, 4 "app flavor"),
-> 2 thư viện dùng chung (`packages/*`), và toàn bộ hạ tầng (`docker-compose.yml`, Keycloak realm, Turborepo).
+> Phạm vi phân tích: **7 service backend NestJS** (6 service nghiệp vụ + 1 API
+> Gateway — xem giải thích "7 service" ở mục 4.2), 1 ứng dụng frontend (React/Vite,
+> 4 "app flavor"), 3 thư viện dùng chung (`packages/*`: `shared-events`,
+> `shared-types`, `shared-messaging`), và toàn bộ hạ tầng (`docker-compose.yml`,
+> Keycloak realm, Turborepo).
 
 ---
 
-> ## ⟳ Cập nhật 2026-06-26 — các khoảng trống đã được khắc phục
+> ## ⟳ Lịch sử hardening (tóm tắt) — toàn bộ đã hiện thực & kiểm chứng runtime
 >
-> Báo cáo gốc dưới đây là ảnh chụp ngày 2026-06-25. Đợt hardening 2026-06-26 đã
-> **giải quyết** các hạn chế lớn mà mục 5.8, 6.2, 6.3 và bảng 8.2 nêu ra. Đã kiểm
-> chứng bằng cách dựng toàn bộ stack (`docker compose up -d --build`) và chạy
-> thử trực tiếp các luồng (xem cuối báo cáo). Tóm tắt thay đổi:
+> Báo cáo này phản ánh trạng thái **hiện tại** của code. Hai đợt hardening đã biến
+> các "khoảng trống" mà bản nháp 2026-06-25 nêu ra thành tính năng đã chạy thật
+> (kiểm chứng bằng cách dựng stack `docker compose up -d --build` và chạy thử trực
+> tiếp với **token Keycloak thật** — xem Phụ lục cuối báo cáo).
 >
-> 1. **Transactional Outbox** — `order-service` và `restaurant-service` có bảng
->    `OutboxMessage`; sự kiện được ghi *trong cùng transaction* với thay đổi
->    nghiệp vụ, rồi một `OutboxRelay` đẩy lên broker. Hết rủi ro dual-write.
-> 2. **Publisher Confirms** — mọi producer (relay outbox + cart + payment) dùng
->    `RabbitGateway` trên kênh confirm; publish chỉ "xong" khi broker đã nhận bền.
-> 3. **DLQ + retry backoff** — mỗi hàng đợi consumer có `<queue>.dlq` và các hàng
->    `<queue>.retry.<ttl>ms` (10s/30s/120s); lỗi tạm thời retry có độ trễ tăng dần,
->    lỗi poison/hết lượt vào DLQ. Không còn requeue vòng chặt hay drop âm thầm.
+> **Đợt 1 — Độ tin cậy, Saga, Outbox, DDD, Ownership:**
+> 1. **Transactional Outbox** — `order-service` + `restaurant-service` có bảng
+>    `OutboxMessage`; sự kiện ghi *trong cùng transaction* với thay đổi nghiệp vụ,
+>    `OutboxRelay` đẩy lên broker. Hết dual-write.
+> 2. **Publisher Confirms** — mọi producer (relay + cart + payment) dùng
+>    `RabbitGateway` kênh confirm; publish chỉ "xong" khi broker đã nhận bền.
+> 3. **DLQ + retry backoff** — mỗi queue consumer có `<queue>.dlq` + các hàng
+>    `<queue>.retry.<ttl>ms` (10s/30s/120s); poison/hết lượt vào DLQ.
 > 4. **Saga compensation** — worker quét đơn VNPay kẹt `PENDING` quá
->    `ORDER_PAYMENT_TIMEOUT_MS` (10 phút) và tự huỷ (phát `order.status.changed`
->    + `order.closed`), an toàn với race nhờ optimistic version.
-> 5. **Order aggregate hết split-brain** — `assignedShipperId/Name`, hai mốc
->    handoff và cột `version` (optimistic concurrency) nay thuộc aggregate; bỏ hết
->    `updateMany`/`$transaction` quanh domain.
-> 6. **Quyền sở hữu tài nguyên** — Keycloak attribute `restaurantId` → claim
->    `restaurant_id` → gateway tiêm `x-restaurant-id`; order/chat chỉ cho nhà hàng
->    *sở hữu* đơn (hoặc tài xế *được phân công*) thao tác. Hết role-based thô.
-> 7. **`MenuItemUpdatedEvent` đã nối dây** — restaurant-service phát (qua outbox),
->    cart-service (nay là HYBRID) tiêu thụ để cập nhật giá / gỡ món hết hàng khỏi giỏ.
+>    `ORDER_PAYMENT_TIMEOUT_MS` (10 phút) và tự huỷ; an toàn race nhờ optimistic version.
+> 5. **Order aggregate hết split-brain** — shipper/handoff + cột `version` nay thuộc
+>    aggregate; bỏ hết `updateMany`/`$transaction` quanh domain.
+> 6. **`MenuItemUpdatedEvent` đã nối dây** — restaurant phát (qua outbox), cart
+>    (nay HYBRID) tiêu thụ để cập nhật giá / gỡ món hết hàng khỏi giỏ.
 >
-> Một package mới `@food-delivery/shared-messaging` tập trung envelope RMQ, tên
-> hàng đợi DLQ/retry, chính sách backoff và hợp đồng outbox.
+> **Đợt 2 — Sửa lỗi vận hành (2026-06-26, đợt này):**
+> 7. **Per-restaurant ownership hoàn chỉnh** — mỗi nhà hàng có **một tài khoản vận
+>    hành riêng** trong Keycloak (`pho1979`, `buncha`, `comtam`, `pizzaforno`), mỗi
+>    tài khoản mang claim `restaurant_id` của đúng nhà hàng. Console nhà hàng (FE)
+>    bị **khoá vào đúng nhà hàng của token** — bỏ hẳn dropdown "chọn nhà hàng". BE
+>    bắt buộc quyền sở hữu trên *bảng đơn* (`GET /orders/restaurant/:id`), *cập nhật
+>    đơn* và *mọi thao tác ghi menu*. Khắc phục lỗi "nhà hàng bấm xác nhận đơn lại
+>    báo 403" (do trước đây xem được đơn của nhà hàng khác).
+> 8. **VNPay hoàn tất khi deploy & local** — URL *return* (trình duyệt quay về) nay
+>    cũng verify chữ ký HMAC rồi publish `payment.completed` (**idempotent**), nên đơn
+>    rời `PENDING` ngay cả khi IPN server-to-server không tới được `localhost`. IPN
+>    vẫn là nguồn chính khi deploy. FE đọc `paymentStatus`, hiện toast + nhãn "Đã
+>    thanh toán". Khắc phục lỗi "đã thanh toán nhưng vẫn báo giao dịch hết hạn".
+> 9. **Phiên đăng nhập ổn định** — realm đặt vòng đời token rộng hơn
+>    (`accessTokenLifespan=900s`, `ssoSessionIdleTimeout=3600s`, max 36000s); luồng
+>    login bỏ bước "logout-hop" gây trang xác nhận đăng xuất của Keycloak khi không
+>    có `id_token_hint` (dựa vào `prompt=login`). Khắc phục "tự log out + phải log
+>    out mới đăng nhập lại được".
+> 10. **Hợp đồng tên hàng đợi** — `@food-delivery/shared-messaging` nay có
+>    `QUEUE_NAMES` (5 queue nghiệp vụ) + `ALL_QUEUE_NAMES` + `topologyFor()`; mọi
+>    producer/consumer lấy tên queue mặc định từ hằng số này (một nguồn sự thật).
+>
+> Package `@food-delivery/shared-messaging` tập trung envelope RMQ, **hợp đồng tên
+> hàng đợi**, tên DLQ/retry, chính sách backoff và hợp đồng outbox.
 
 ## Mục lục
 
@@ -115,7 +137,7 @@ flowchart TB
         CDB[("chat_db")]
         UDB[("user_profile_db")]
         REDIS[("cart-redis")]
-        MQ{{"RabbitMQ message-broker<br/>4 hàng đợi durable"}}
+        MQ{{"RabbitMQ message-broker<br/>5 queue chính + DLQ/retry (25 queue)"}}
     end
 
     VNPAY["VNPay Sandbox<br/>(bên ngoài)"]
@@ -159,7 +181,9 @@ Chú thích đường nét:
 3. **Edge tier** — `api-gateway` là **cổng vào duy nhất** của trình duyệt: bật CORS (chỉ ở đây), xác thực JWT
    (tự fetch JWKS của Keycloak), và là **ranh giới tin cậy (trust boundary)** — gỡ bỏ mọi header `x-user-*`
    client gửi lên rồi *tự tiêm lại* `x-user-id/email/roles` từ token đã xác thực.
-4. **Microservices tier** — 6 service nghiệp vụ, mỗi service là một *bounded context* độc lập.
+4. **Microservices tier** — **6 service nghiệp vụ** (restaurant, cart, order, payment, chat, user-profile),
+   mỗi service là một *bounded context* độc lập. Cộng với `api-gateway` ở tầng Edge thì có **7 service backend
+   NestJS** tổng cộng (xem giải thích "6 vs 7" ở mục 4.2).
 5. **Data tier** — mỗi service sở hữu kho dữ liệu riêng (database-per-service); RabbitMQ là **xương sống bất đồng bộ**.
 
 ### 2.3 Nguyên tắc thiết kế xuyên suốt (rút ra từ code)
@@ -378,6 +402,24 @@ cổng host khác nhau):
 | `message-broker` | 5673 / 15673 | RabbitMQ | AMQP + Management UI |
 | 4× Postgres + Redis | 5431/5532/5632/5732, 6380 | Data stores | database-per-service |
 
+> **Vì sao có lúc nói "6 service", lúc "7 service"?** Đây là cùng một hệ thống,
+> chỉ khác cách đếm:
+> - **6 service nghiệp vụ (domain microservices):** restaurant, cart, order,
+>   payment, chat, user-profile. Mỗi cái sở hữu một *bounded context* + kho dữ liệu
+>   riêng và là một microservice đúng nghĩa.
+> - **+1 = `api-gateway`:** nếu tính cả Gateway thì có **7 service backend NestJS**
+>   được build/triển khai. Gateway **không** phải domain microservice — nó là
+>   **service biên (edge / API Gateway)**: không có database, không CQRS/domain,
+>   nhiệm vụ là CORS, xác thực JWT, định tuyến reverse-proxy và *trust boundary*
+>   (tiêm `x-user-*` / `x-restaurant-id`). Vì nó vẫn là một tiến trình NestJS độc
+>   lập, có `Dockerfile` + healthcheck riêng, nên khi đếm "số service phải chạy"
+>   thì nó là service thứ 7.
+> - **Keycloak, RabbitMQ, Postgres×4, Redis** là **hạ tầng** (mua sẵn/third-party),
+>   không tính vào "service của dự án".
+>
+> Tóm lại: **6 domain microservices + 1 edge gateway = 7 service NestJS**, chạy
+> trên nền hạ tầng dùng chung.
+
 ### 4.3 API Gateway pattern + Trust boundary
 
 `api-gateway` là một **reverse proxy** dựa trên `http-proxy-middleware`. Bố cục an ninh đáng chú ý:
@@ -385,12 +427,16 @@ cổng host khác nhau):
 - Khởi động với `bodyParser:false` để **stream** nguyên vẹn body POST/PUT xuống downstream.
 - **Pipeline middleware (chain of responsibility):** xác thực JWT chạy *trước*, proxy chạy *sau* — nên `req.user`
   đã có sẵn khi tiêm header.
-- **Trust boundary (`proxy.factory.ts`):** trong `on.proxyReq`, *xóa toàn bộ* `x-user-*` do client gửi (chống giả mạo),
-  rồi *tiêm lại* từ token đã xác thực. Có cả `safeHeaderValue` chống CRLF header injection.
+- **Trust boundary (`proxy.factory.ts`):** trong `on.proxyReq`, *xóa toàn bộ* `x-user-*` **và `x-restaurant-id`** do
+  client gửi (chống giả mạo), rồi *tiêm lại* từ token đã xác thực. Có cả `safeHeaderValue` chống CRLF header injection.
 - **Xác thực token kép:** dev HS256 (qua `JwtService`) + Keycloak RS256 (qua JWKS cache TTL 5 phút), ghim thuật toán
   `RS256`, ghim `issuer`, và kiểm `azp == client_id` để chống tấn công nhầm thuật toán (alg confusion).
-- **Phân quyền thô:** `GET /api/v1/restaurants/**` công khai; cart/orders/chats/users + các thao tác ghi của
-  restaurant yêu cầu token hợp lệ; route VNPay callback để công khai cho VNPay gọi IPN/return.
+- **Claim quyền sở hữu nhà hàng:** gateway trích claim `restaurant_id` (map từ user-attribute `restaurantId` trong
+  Keycloak) và tiêm xuống dưới dạng header tin cậy `x-restaurant-id`. Đây là *nền* cho phân quyền theo tài nguyên
+  (per-resource), không chỉ theo vai trò.
+- **Phân quyền:** `GET /api/v1/restaurants/**` công khai (duyệt menu); cart/orders/chats/users + **mọi thao tác ghi**
+  của restaurant yêu cầu token hợp lệ; route VNPay callback (return/IPN) để công khai cho VNPay gọi. Tầng *resource
+  ownership* (nhà hàng nào sửa được đơn/menu nào) được **service downstream** thực thi dựa trên `x-restaurant-id` (mục 6.5).
 
 ### 4.4 Service discovery & cấu hình (trong Docker)
 
@@ -429,16 +475,30 @@ cho mỗi service một client/engine sinh riêng.
 Toàn bộ messaging dùng `@nestjs/microservices` với `Transport.RMQ` (nền `amqplib` + `amqp-connection-manager` để tự
 reconnect). Đặc điểm cốt lõi:
 
-- **Producer**: tạo một `ClientProxy` qua `ClientProxyFactory` với `queue`, `queueOptions:{durable:true}`,
-  `persistent:true`; phát bằng `client.emit(routingKey, payload)`.
+- **Producer**: **không còn** dùng `ClientProxy.emit` non-confirm. Mọi producer publish qua `RabbitGateway` — một
+  `ChannelWrapper` trên **kênh publisher-confirm** (`amqp-connection-manager`), gói payload trong envelope chuẩn
+  `{pattern, data}` (`rmqEnvelope` của `shared-messaging`) để tương thích byte-for-byte với consumer NestJS. `publish()`
+  chỉ resolve khi broker **đã xác nhận nhận bền** (hoặc timeout → ném lỗi). `order-service`/`restaurant-service` không
+  publish trực tiếp trong handler nữa mà ghi **outbox**, để `OutboxRelay` publish (cũng confirm).
 - **Consumer (hybrid app)**: trong `main.ts` gọi `app.connectMicroservice({transport:RMQ, options:{queue, noAck:false, prefetchCount:1}})`
-  rồi `app.startAllMicroservices()`; handler đánh dấu bằng `@EventPattern(routingKey)`.
+  rồi `app.startAllMicroservices()`; handler đánh dấu bằng `@EventPattern(routingKey)` và bọc trong `consumeWithRetry`
+  (ack khi thành công; lỗi tạm thời → đẩy sang hàng `*.retry.<ttl>ms`; poison/hết lượt → `*.dlq`).
 - Một **hàng đợi** có thể chở **nhiều routing key**; consumer phân nhánh theo `@EventPattern`. Vì vậy
   `chat_lifecycle_queue` chở cả `delivery.assigned` + `order.closed`, và `user_profile_queue` chở cả `order.created` + `order.status.changed`.
 
-### 5.2 Hợp đồng event (`packages/shared-events`) — 7 routing key
+### 5.2 Hai hợp đồng dùng chung: routing key + tên hàng đợi
 
-`EVENT_PATTERNS` (định nghĩa *routing key*, khác với *tên hàng đợi* — tên hàng đợi nằm trong từng service):
+Messaging dựa trên **hai hợp đồng** trong `packages/`:
+
+- **`shared-events` → `EVENT_PATTERNS` (7 routing key):** định nghĩa *routing key* của từng integration event (khác với
+  *tên hàng đợi*). Đây là khoá khớp với `@EventPattern(...)` ở consumer.
+- **`shared-messaging` → `QUEUE_NAMES` (5 hàng đợi nghiệp vụ):** **hợp đồng tên hàng đợi** — một nguồn sự thật cho tên
+  của 5 queue chính, kèm câu mô tả producer → consumer. Mọi service lấy tên queue *mặc định* từ hằng số này (vẫn cho
+  override qua biến môi trường `RABBITMQ_*_QUEUE`). Các hàng đợi DLQ/retry **được suy ra** từ tên chính qua
+  `dlqName()` / `retryQueuesFor()` (và `topologyFor()` trả về cả cụm `{main, dlq, retries}`), nên thêm một queue mới
+  chỉ cần thêm một dòng vào `QUEUE_NAMES`.
+
+Bảng ánh xạ routing key ↔ tên hàng đợi (`QUEUE_NAMES`):
 
 | Hằng số | Routing key | Hàng đợi vật lý | Producer → Consumer |
 | --- | --- | --- | --- |
@@ -448,26 +508,27 @@ reconnect). Đặc điểm cốt lõi:
 | `ORDER_STATUS_CHANGED` | `order.status.changed` | `user_profile_queue` | order → user-profile |
 | `DELIVERY_ASSIGNED` | `delivery.assigned` | `chat_lifecycle_queue` | order → chat |
 | `ORDER_CLOSED` | `order.closed` | `chat_lifecycle_queue` | order → chat |
-| `MENU_ITEM_UPDATED` | `menu.item.updated` | `menu_item_updated_queue` | restaurant → cart **(đã nối dây 2026-06-26)** |
+| `MENU_ITEM_UPDATED` | `menu.item.updated` | `menu_item_updated_queue` | restaurant → cart |
 
-> ✅ **(Cập nhật 2026-06-26)** `MenuItemUpdatedEvent` ĐÃ được nối dây:
-> `restaurant-service` phát qua outbox khi đổi giá/tình trạng món; `cart-service`
-> (nay là HYBRID) tiêu thụ `menu_item_updated_queue` để cập nhật giá hoặc gỡ món
-> hết hàng khỏi các giỏ liên quan. Câu mô tả "chưa nối dây" bên dưới chỉ còn đúng
-> với ảnh chụp 2026-06-25.
+`MenuItemUpdatedEvent` được nối dây đầy đủ: `restaurant-service` phát qua outbox khi đổi giá/tình trạng món;
+`cart-service` (HYBRID) tiêu thụ `menu_item_updated_queue` để cập nhật giá hoặc gỡ món hết hàng khỏi các giỏ liên quan
+(quét `userId` bằng Redis SCAN).
 
 ### 5.3 Bảng cạnh producer → queue → consumer (đã xác minh từ code)
 
-| # | Producer (file) | Event / routing key | Queue | Consumer (file) | Điều kiện kích hoạt |
+| # | Producer (đường publish) | Event / routing key | Queue | Consumer (file) | Điều kiện kích hoạt |
 | --- | --- | --- | --- | --- | --- |
-| ① | cart-service `cart-event.publisher.ts` | `cart.checkout` | `cart_checkout_queue` | order `process-checkout.controller.ts` | `POST /cart/checkout` |
-| ② | order-service `order-profile-event.publisher.ts` | `order.created` | `user_profile_queue` | user-profile `sync-order-snapshot.controller.ts` | Sau khi đơn được tạo (`created===true`) |
-| ③ | payment-service `payment-event.publisher.ts` | `payment.completed` | `payment_completed_queue` | order `process-payment-completed.controller.ts` | VNPay IPN thành công |
-| ④ | order-service `order-profile-event.publisher.ts` | `order.status.changed` | `user_profile_queue` | user-profile `sync-order-snapshot.controller.ts` | Mọi lần đổi trạng thái |
-| ⑤ | order-service `order-chat-event.publisher.ts` | `delivery.assigned` | `chat_lifecycle_queue` | chat `open-delivery-chats.controller.ts` | `PATCH /orders/:id/assignment` |
-| ⑥ | order-service `order-chat-event.publisher.ts` | `order.closed` | `chat_lifecycle_queue` | chat `close-order-chats.controller.ts` | Đơn về trạng thái cuối (COMPLETED/CANCELLED) |
+| ① | cart-service `cart-event.publisher.ts` (confirm) | `cart.checkout` | `cart_checkout_queue` | order `process-checkout.controller.ts` | `POST /cart/checkout` |
+| ② | order **Outbox** (`order-outbox.factory.ts` → `OutboxRelay`) | `order.created` | `user_profile_queue` | user-profile `sync-order-snapshot.controller.ts` | Sau khi đơn được tạo |
+| ③ | payment-service `payment-event.publisher.ts` (confirm) | `payment.completed` | `payment_completed_queue` | order `process-payment-completed.controller.ts` | VNPay IPN **hoặc** URL return thành công |
+| ④ | order **Outbox** → `OutboxRelay` | `order.status.changed` | `user_profile_queue` | user-profile `sync-order-snapshot.controller.ts` | Mọi lần đổi trạng thái |
+| ⑤ | order **Outbox** → `OutboxRelay` | `delivery.assigned` | `chat_lifecycle_queue` | chat `open-delivery-chats.controller.ts` | `PATCH /orders/:id/assignment` |
+| ⑥ | order **Outbox** → `OutboxRelay` | `order.closed` | `chat_lifecycle_queue` | chat `close-order-chats.controller.ts` | Đơn về trạng thái cuối (COMPLETED/CANCELLED) |
+| ⑦ | restaurant **Outbox** (`restaurant-outbox.factory.ts` → `OutboxRelay`) | `menu.item.updated` | `menu_item_updated_queue` | cart `apply-menu-item-update.controller.ts` | Đổi giá / tình trạng món |
 
-`order-service` là **trung tâm**: tiêu thụ 2 event và phát ra 4 event.
+`order-service` là **trung tâm**: tiêu thụ 2 event (`cart.checkout`, `payment.completed`) và phát ra 4 event (qua outbox).
+Các publisher best-effort cũ (`order-profile-event.publisher.ts`, `order-chat-event.publisher.ts`) **đã bị xoá** —
+thay bằng outbox factory + relay.
 
 ### 5.4 Sơ đồ luồng event tổng thể
 
@@ -487,8 +548,13 @@ flowchart LR
     ORDER -->|"order.closed"| Q4
     Q4 --> CHAT["chat-service"]
 
-    REST["restaurant-service"] -.->|"menu.item.updated<br/>(CHƯA nối dây)"| QX[["(chưa có queue)"]]
+    REST["restaurant-service"] -->|"menu.item.updated"| Q5[["menu_item_updated_queue"]]
+    Q5 --> CART2["cart-service (HYBRID)<br/>cập nhật giá / gỡ món hết hàng"]
 ```
+
+> Mỗi queue ở trên còn kèm `<queue>.dlq` + 3 hàng `<queue>.retry.{10000,30000,120000}ms`
+> (không vẽ để gọn) — tổng cộng 25 queue. `order`/`restaurant` publish qua **outbox relay**,
+> `cart`/`payment` publish trực tiếp — cả hai đường đều dùng kênh **publisher-confirm**.
 
 ### 5.5 Sequence diagram — luồng đặt hàng COD
 
@@ -553,22 +619,33 @@ sequenceDiagram
     B->>G: poll GET /orders/:id → đọc paymentUrl
     B->>V: redirect tới VNPay, người dùng thanh toán
 
-    V-->>B: GET /payments/vnpay/return (302 về SPA) [chỉ UX, KHÔNG phát event]
-    V->>P: GET /payments/vnpay/ipn (server-to-server)
-    P->>P: verifyIpn (HMAC + ResponseCode/TransactionStatus == 00)
-    P-)MQ: emit payment.completed (payment_completed_queue)
-    P-->>V: RspCode 00
+    par Đường RETURN (trình duyệt) — luôn chạy, quan trọng khi local
+        V-->>B: 302 redirect tới vnp_ReturnUrl
+        B->>P: GET /payments/vnpay/return (qua gateway)
+        P->>P: verifySignature; nếu success → HandleVnpayIpnCommand
+        P-)MQ: publish payment.completed (confirm, IDEMPOTENT)
+        P-->>B: 302 về SPA ?paymentStatus=success
+    and Đường IPN (server-to-server) — nguồn chính khi deploy
+        V->>P: GET /payments/vnpay/ipn
+        P->>P: verifyIpn (HMAC + ResponseCode/TransactionStatus==00)
+        P-)MQ: publish payment.completed (confirm, IDEMPOTENT)
+        P-->>V: RspCode 00
+    end
 
-    MQ-)O: deliver payment.completed
+    MQ-)O: deliver payment.completed (lần nào tới TRƯỚC sẽ xử lý)
     O->>O: guard: order tồn tại + amount khớp + status==PENDING
-    O->>O: changeStatus(COOKING) → save
-    O-)MQ: emit order.status.changed (PENDING→COOKING)
-    O-)MQ: ack
+    O->>O: changeStatus(COOKING) → save (lần thứ 2 thấy status≠PENDING → no-op)
+    O-)MQ: emit order.status.changed (PENDING→COOKING) qua outbox
     MQ-)U: deliver order.status.changed → upsert snapshot
+    B->>G: poll GET /orders/:id → COOKING + nhãn "Đã thanh toán"
 ```
 
-Điểm mấu chốt: **đơn VNPay được đẩy tới bằng event `payment.completed` từ IPN (server-to-server), KHÔNG bao giờ bằng
-trang return của trình duyệt** — vì trình duyệt không đáng tin.
+Điểm mấu chốt (đã đổi so với bản 2026-06-25): đơn VNPay được hoàn tất bằng event `payment.completed`, phát từ **cả
+hai** đường — IPN (server-to-server, nguồn chính khi deploy có domain công khai) **và** URL return (trình duyệt quay
+về, đã verify chữ ký HMAC). Cả hai dùng chung `HandleVnpayIpnCommand` và **idempotent** (order-service no-op nếu đơn đã
+rời `PENDING`), nên lần tới trước thắng, lần sau là no-op — không bao giờ xử lý hai lần. Việc bổ sung đường return là
+*bắt buộc cho môi trường local* (VNPay không gọi được IPN vào `localhost`) và là *lưới an toàn* khi deploy. Tham số
+`vnp_ExpireDate` của URL được căn 10 phút khớp `ORDER_PAYMENT_TIMEOUT_MS` để tránh đua với sweep tự huỷ.
 
 ### 5.7 Cơ chế tin cậy đã hiện thực (verified)
 
@@ -581,40 +658,54 @@ trang return của trình duyệt** — vì trình duyệt không đáng tin.
   - `chat-service`: idempotency **theo cấu trúc** (không cần sổ cái) — `upsert` trên `@@unique([orderId, kind])` cho open,
     `updateMany WHERE status=OPEN` cho close → tự nhiên idempotent.
   - `process-payment-completed`: idempotency bằng **guard trạng thái** (chỉ hành động nếu `status===PENDING`).
-- **Phân loại lỗi transient vs poison:** mọi consumer phân biệt theo *mã lỗi Prisma*
-  (`TRANSIENT_DB_CODES = P1001/P1002/P1008/P1017/P2024` + lỗi init/panic + `ServiceUnavailableException`).
-  Transient → `nack(requeue=true)`; còn lại (vi phạm ràng buộc/bất biến) → `ack` (drop) để tránh vòng lặp head-of-line.
-- **Publish có timeout:** mọi `emit()` bọc trong `rxjs timeout`, nên broker treo sẽ fail nhanh (→ 503) thay vì treo request.
-- **Độ bền:** queue `durable:true` + message `persistent:true` sống sót qua việc broker restart.
+- **Phân loại lỗi transient vs poison + DLQ/retry-backoff** (`consumeWithRetry`): mọi consumer phân biệt theo *mã lỗi
+  Prisma* (`TRANSIENT_DB_CODES = P1001/P1002/P1008/P1017/P2024` + lỗi init/panic + `ServiceUnavailableException`).
+  Thành công → `ack`. Lỗi transient & chưa hết lượt → **re-publish sang `<queue>.retry.<ttl>ms`** (TTL 10s→30s→120s,
+  dead-letter ngược về queue chính) rồi `ack` — backoff tăng dần thay cho requeue vòng chặt. Poison **hoặc** hết
+  `MAX_DELIVERY_ATTEMPTS` (5) → **đẩy vào `<queue>.dlq`** kèm header `x-death-reason` (không drop âm thầm). Chỉ khi
+  broker không với tới lúc đang định tuyến lỗi mới `nack(requeue)`.
+- **Publisher Confirms:** mọi publish (relay outbox + cart + payment) qua `RabbitGateway.publish()` trên kênh confirm,
+  có timeout `RABBITMQ_PUBLISH_TIMEOUT_MS`; resolve = broker đã nhận bền. Thất bại → ném 503 (đường HTTP) hoặc giữ row
+  outbox `PENDING` để relay thử lại (đường outbox).
+- **Độ bền:** queue `durable:true` + message `persistent` + outbox row bền trong DB sống sót qua việc broker/tiến trình restart.
 
-### 5.8 Các khoảng trống tin cậy (trình bày trung thực)
+### 5.8 Cách lấp "dual-write" bằng Transactional Outbox (đã hiện thực)
 
-> Đây là phần quan trọng cho tính chính xác học thuật: các pattern dưới đây **CHƯA được hiện thực**, code có ghi chú thừa nhận.
+> Bản nháp 2026-06-25 từng liệt kê đây là *khoảng trống*. Hiện tại đã **hiện thực đầy đủ** ở `order-service` +
+> `restaurant-service` (kiểm chứng runtime ở Phụ lục: bảng `OutboxMessage` chuyển `PENDING → PUBLISHED`).
 
-- **KHÔNG có Transactional Outbox** ⇒ publish là *best-effort sau khi DB đã commit*. Các publisher như
-  `OrderProfileEventPublisher.tryEmit` / `OrderChatEventPublisher.tryEmit` **bắt lỗi và chỉ ghi log** — DB đã thay đổi rồi.
-- **KHÔNG có Publisher Confirms.** Ghi chú trong `cart-event.publisher.ts` nói rõ: `ClientProxy` của Nest dùng kênh
-  *non-confirm*, nên `emit` resolve chỉ nghĩa là "đã ghi vào buffer kênh cục bộ", **không** phải "broker đã nhận bền vững".
-- **KHÔNG có DLQ / retry-backoff.** Tin nhắn poison bị ack (drop) + log; `nack(requeue=true)` retry *ngay lập tức không backoff*,
-  nên một sự cố DB kéo dài sẽ requeue trong vòng lặp chặt.
+**Vấn đề dual-write** mà Outbox giải: producer phải cập nhật hai hệ thống không thể commit nguyên tử cùng nhau —
+*database* và *broker*. Nếu publish "best-effort sau commit" và tiến trình chết giữa "commit DB" và "emit", đơn tồn tại
+trong `order_db` nhưng `order.created` không bao giờ tới `user-profile-service` → lịch sử đơn của khách thiếu vĩnh viễn.
+Sổ cái `ProcessedEvent` chỉ chống **trùng lặp**, không cứu được hướng **mất tin nhắn**.
 
-**Rủi ro "dual-write" do thiếu Outbox:** producer phải cập nhật hai hệ thống không thể commit nguyên tử cùng nhau —
-*database* và *broker*. Nếu tiến trình chết giữa "commit DB" và "emit", đơn hàng tồn tại trong `order_db` nhưng
-`order.created` không bao giờ tới `user-profile-service` → lịch sử đơn của khách bị thiếu vĩnh viễn (vì `order.created`
-chỉ phát một lần trong nhánh `if(created)`; redelivery `cart.checkout` sẽ cho `created:false` và *bỏ qua* publish).
-Sổ cái `ProcessedEvent` chỉ chống **trùng lặp**, *không* cứu được hướng **mất tin nhắn** — đó chính là lỗ hổng mà Outbox sẽ lấp.
+**Cách hiện thực:**
+- Bảng `OutboxMessage(id, eventId, eventName, queue, payload, status, attempts, lastError, availableAt, publishedAt)` +
+  enum `OutboxStatus(PENDING|PUBLISHED|FAILED)` trong `schema.prisma` của order + restaurant.
+- Handler ghi event row **trong cùng `$transaction`** với thay đổi nghiệp vụ (`createForEvent` / `save(order, outbox[])`).
+  Hoặc cả hai cùng commit, hoặc cùng rollback — không còn cửa sổ mất mát.
+- `OutboxRelay` (worker poll theo `OUTBOX_POLL_INTERVAL_MS`) đọc các row `PENDING`, publish qua kênh **confirm**, rồi
+  đánh dấu `PUBLISHED`; lỗi → tăng `attempts` + backoff, quá `OUTBOX_MAX_ATTEMPTS` → `FAILED`. `eventId` ổn định nên
+  redelivery vẫn được consumer dedupe.
 
 ```mermaid
 flowchart TB
-    subgraph T["Một thao tác nghiệp vụ của producer"]
-        A["1. COMMIT transaction DB<br/>(đã thành công)"]
-        B["2. client.emit() tới RabbitMQ<br/>(best-effort, có thể THẤT BẠI/MẤT)"]
+    subgraph T["Một thao tác nghiệp vụ (1 transaction DB)"]
+        A["INSERT/UPDATE bản ghi nghiệp vụ"]
+        O["INSERT OutboxMessage(status=PENDING)"]
     end
-    A --> B
-    B -. "nếu chết giữa 1 và 2" .-> RISK["DB đã đổi nhưng event không bao giờ tới<br/>⇒ downstream lệch trạng thái vĩnh viễn"]
-    FIX["Outbox: ghi event row TRONG cùng transaction (1),<br/>relay đọc & publish với confirm + retry"]:::fix
+    A --- O
+    T -->|"COMMIT nguyên tử"| DB[("DB")]
+    RELAY["OutboxRelay (poll)"] -->|"đọc PENDING"| DB
+    RELAY -->|"publish (confirm)"| MQ{{"RabbitMQ"}}
+    RELAY -->|"OK → status=PUBLISHED"| DB
     classDef fix fill:#e6ffe6,stroke:#2e7d32
+    class O,RELAY fix
 ```
+
+> `payment-service` (stateless, không DB) **không** dùng outbox — nó dựa vào cơ chế retry IPN của VNPay + URL return
+> (cũng publish, confirm) + idempotency phía order-service; `cart-service` publish `cart.checkout` trực tiếp (confirm)
+> rồi mới xoá giỏ Redis (lỗi xoá bị nuốt để tránh tạo đơn trùng).
 
 ---
 
@@ -634,12 +725,15 @@ Ký hiệu: ✅ có · ❌ không · ➖ không áp dụng · ⚠ một phần.
 | Ports & Adapters (hexagonal) | ❌ | ✅ | ✅ | ⚠ | ❌ | ❌ | ❌ |
 | Anti-Corruption Layer (HTTP client) | ⚠ (proxy) | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ |
 | Idempotency (ProcessedEvent) | ➖ | ❌ | ➖ | ✅ | ❌ | ⚠ (cấu trúc) | ✅ |
-| Saga — *choreography participant* | ❌ | ❌ | ✅ | ✅ (hub) | ✅ | ✅ | ✅ |
+| Saga — *choreography participant* | ❌ | ✅ | ✅ | ✅ (hub) | ✅ | ✅ | ✅ |
 | Saga *orchestrator* | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| **Transactional Outbox** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Publisher Confirms | ❌ | ➖ | ❌ | ❌ | ❌ | ➖ | ➖ |
-| DLQ | ❌ | ➖ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Manual ACK/NACK (consumer) | ➖ | ➖ | ➖ | ✅ | ➖ | ✅ | ✅ |
+| Saga *compensation* (timeout sweep) | ❌ | ❌ | ❌ | ✅ | ➖ | ➖ | ➖ |
+| **Transactional Outbox** | ❌ | ✅ | ❌ | ✅ | ➖ | ➖ | ➖ |
+| Publisher Confirms | ❌ | ✅ | ✅ | ✅ | ✅ | ➖ | ➖ |
+| DLQ + retry-backoff | ❌ | ➖ | ✅ | ✅ | ➖ | ✅ | ✅ |
+| Optimistic concurrency (`version`) | ➖ | ❌ | ➖ | ✅ | ❌ | ❌ | ❌ |
+| Resource-ownership authz (`x-restaurant-id`) | ✅ (tiêm) | ✅ | ➖ | ✅ | ➖ | ✅ | ➖ |
+| Manual ACK/NACK (consumer) | ➖ | ➖ | ✅ | ✅ | ➖ | ✅ | ✅ |
 | DTO Validation (class-validator) | ⚠ (thủ công) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Trust boundary / header identity | ✅ (tiêm) | ✅ | ✅ | ✅ | ⚠ (api-key) | ✅ | ✅ |
 
@@ -673,26 +767,29 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-**Compensating transaction:** *(2026-06-25)* gần như không có — và đã được bổ sung 2026-06-26 (sweep tự huỷ đơn VNPay kẹt PENDING; xem addendum đầu báo cáo). Ảnh chụp gốc:
-Hệ thống chỉ có guard và "forward-only", không có luồng bồi hoàn/rollback:
-- Không có đường "đơn thất bại → hoàn kho / hoàn tiền". Không có `PaymentFailedEvent`, không có `Refund*`.
-- Thất bại VNPay được xử lý bằng **bỏ qua, không bồi hoàn**: IPN lỗi/chưa hoàn tất ⇒ không phát `payment.completed`,
-  nên đơn **mãi ở PENDING** (không có job quét timeout/tự hủy). Lối ra duy nhất là `PATCH .../status` thủ công sang CANCELLED.
-- "Bù trừ" gần nhất chỉ là **forward-recovery idempotent** (redeliver → áp lại), không phải rollback ngữ nghĩa.
+**Compensating transaction (đã có — timeout sweep):** saga choreography này nay có **một nhánh bồi hoàn theo thời gian**.
+`ExpirePendingPaymentsWorker` (interval `ORDER_PAYMENT_SWEEP_INTERVAL_MS`, mặc định 60s) quét các đơn còn `PENDING` quá
+`ORDER_PAYMENT_TIMEOUT_MS` (mặc định 600000ms = 10 phút) qua `findPendingPaymentsOlderThan(cutoff)`, gọi `order.cancel()`
+trên aggregate, và lưu kèm outbox `[order.status.changed, order.closed]`. Nhờ vậy đơn VNPay không bao giờ kẹt
+`PENDING` vĩnh viễn khi IPN/return không tới.
+- An toàn với race: nếu một thanh toán hoàn tất *đúng lúc* sweep chạy, optimistic `version` (CAS) khiến một trong hai
+  thua và bỏ qua — đơn không bị vừa COOKING vừa CANCELLED. `VNPAY_EXPIRE_MINUTES` (10) căn khớp timeout này.
+- `order.closed` phát ra khi huỷ cũng kéo theo **đóng hội thoại** ở chat-service và **lật snapshot** ở user-profile —
+  tức bồi hoàn *lan truyền* qua choreography, không cần orchestrator.
+- *Vẫn chưa có* (trung thực): không có `PaymentFailedEvent`/`Refund*` hay hoàn kho — phạm vi demo dừng ở huỷ-do-quá-hạn.
+  "Bù trừ" còn lại vẫn là **forward-recovery idempotent** (redeliver → áp lại).
 
-### 6.3 Phân tích Outbox (đã hiện thực 2026-06-26)
+### 6.3 Phân tích Outbox (đã hiện thực)
 
-> ✅ **Cập nhật:** phần dưới mô tả hiện trạng *2026-06-25*. Từ 2026-06-26,
-> `order-service` và `restaurant-service` **đã có Transactional Outbox** (bảng
-> `OutboxMessage` + `OutboxRelay` publish có confirm). Phân tích "vắng mặt" dưới
-> đây chỉ còn giá trị lịch sử.
+`order-service` và `restaurant-service` hiện thực **Transactional Outbox** đầy đủ (chi tiết cơ chế + sơ đồ ở mục 5.8):
 
-Mặc dù đề bài nêu "outbox" như một pattern cần phân tích, **không service nào trong dự án hiện thực Transactional Outbox.**
-Đã kiểm chứng: không có bảng outbox trong bất kỳ `schema.prisma` nào, không có poller/relay, và `grep outbox` trả về 0 kết quả.
-
-- Cơ chế thay thế hiện tại: publish *best-effort sau commit* (mục 5.8) + idempotency phía consumer + manual ACK.
-- Code thừa nhận đây là "future hardening, deferred" (ghi chú trong `cart-event.publisher.ts`, `process-checkout.controller.ts`).
-- Hệ quả & cách khắc phục đề xuất: xem mục 5.8 (sơ đồ dual-write) và mục 8.
+- Bảng `OutboxMessage` + enum `OutboxStatus` trong `schema.prisma` của cả hai service (có migration).
+- Event row được ghi **trong cùng `$transaction`** với thay đổi nghiệp vụ (`createForEvent` / `save(order, outbox[])` ở
+  order; `MenuItemRepository.save(item, outbox?)` ở restaurant) — không còn cửa sổ dual-write.
+- `OutboxRelay` poll + publish có confirm + đánh dấu `PUBLISHED`; backoff khi lỗi, `FAILED` sau `OUTBOX_MAX_ATTEMPTS`.
+- `OrderOutboxFactory` / `RestaurantOutboxFactory` đúc `OutboxMessageInput` (`shared-messaging`) với `eventId` ổn định +
+  `queue` lấy từ `QUEUE_NAMES`. **Đã kiểm chứng runtime** (`PENDING → PUBLISHED`; xem Phụ lục).
+- `payment-service` (stateless) và `cart-service` (Redis) **không** dùng outbox — xem ghi chú cuối mục 5.8.
 
 ### 6.4 Idempotency / ProcessedEvent (đã hiện thực tốt)
 
@@ -715,20 +812,27 @@ Bản chất là edge có trạng thái duy nhất là cache JWKS in-memory.
 **restaurant-service** — *mẫu mực DDD+CQRS+VSA*: 3 aggregate giàu hành vi (`Restaurant`/`Menu`/`MenuItem`, constructor
 private + factory + invariant nội tại), Repository Port (abstract class kiêm DI token) ↔ Prisma Adapter, Data Mapper
 (`toDomain`/`toPersistence`), đường ghi qua Command + domain + repo, đường đọc *bỏ qua* domain để query Prisma trực tiếp
-(CQRS thật). Tiền là `priceMinor` (Int). *Chưa* có messaging (hợp đồng `MenuItemUpdatedEvent` để dành).
+(CQRS thật). Tiền là `priceMinor` (Int). **Có messaging (producer qua Outbox):** khi đổi giá/tình trạng món, handler ghi
+`OutboxMessage(menu.item.updated)` trong cùng transaction với `MenuItem`; `OutboxRelay` publish (confirm). **Resource
+ownership:** mọi thao tác ghi menu (`create-menu`, `create-menu-item`, `update-menu-price`, `update-menu-availability`)
+qua `assertOwnsRestaurant` — chỉ admin hoặc nhà hàng *sở hữu* (`x-restaurant-id === :restaurantId`) mới được sửa.
 
 **cart-service** — aggregate `Cart` (Redis JSON snapshot) ép *single-restaurant rule* + tổng tiền do server tính;
 `CartItem` là value object. **ACL** `HttpRestaurantCatalogClient` lấy giá/tình trạng món *authoritative* từ restaurant-service
-(dịch model lạ → `CatalogMenuItem`). Là **producer-only**: phát `cart.checkout` rồi *best-effort* xóa cart (lỗi xóa bị
-nuốt để tránh retry gây trùng đơn). Không Prisma, không consumer.
+(dịch model lạ → `CatalogMenuItem`). Nay là **HYBRID**: vừa **producer** (`cart.checkout`, confirm; rồi *best-effort* xóa
+cart — lỗi xóa bị nuốt để tránh retry gây trùng đơn) vừa **consumer** `menu.item.updated` — `Cart.applyMenuItemUpdate`
+gỡ món hết hàng hoặc cập nhật giá trong các giỏ liên quan (tìm bằng Redis SCAN). Manual ACK + DLQ/retry như mọi consumer.
 
 **order-service** — **trái tim của hệ thống** (chi tiết ở 5.5–5.6). Aggregate `Order` chứa state machine
 (`ALLOWED_TRANSITIONS`) + tính lại tổng + đối chiếu `expectedTotalMinor`. Hybrid: 2 consumer (`cart.checkout`,
-`payment.completed`) + 4 publisher. **Idempotency 2 lớp**, manual ACK + phân loại transient/poison, **optimistic
-concurrency** khi gán shipper (`updateMany WHERE assignedShipperId:null`). *Khoảng vênh kiến trúc:* các trường shipper +
-handoff 2 phía (`assignedShipperId/Name`, `restaurantHandoffConfirmedAt`, `shipperPickupConfirmedAt`) **chỉ nằm trong
-schema Prisma**, bị mutate bằng raw `updateMany/$transaction` — *bỏ qua* aggregate; nên `Order` không phải single source
-of truth cho toàn vòng đời, và transition `COOKING→DELIVERING` tồn tại ở *hai nơi* với luật khác nhau.
+`payment.completed`) + phát 4 event **qua Outbox**. **Idempotency 2 lớp**, manual ACK + phân loại transient/poison +
+DLQ/retry. **Aggregate nay là single source of truth:** các trường shipper + handoff 2 phía (`assignedShipperId/Name`,
+`restaurantHandoffConfirmedAt`, `shipperPickupConfirmedAt`) + cột **`version`** thuộc `Order`; mọi mutation đi qua
+phương thức aggregate (`assignShipper`, `confirmRestaurantHandoff`, `confirmShipperPickup`, `cancel`) và `save()` dùng
+**optimistic concurrency** (`updateMany WHERE id, version` + tăng version; lệch ⇒ 409). Đã **bỏ hết** raw
+`updateMany/$transaction` quanh domain; transition `COOKING→DELIVERING` (handoff 2 phía) chỉ còn một nơi.
+**Resource ownership:** `assertCanManageOrder` (admin / nhà hàng sở hữu / shipper được phân công / khách đặt) + bảng đơn
+`GET /orders/restaurant/:id` bắt buộc `x-restaurant-id` khớp. **Saga compensation:** worker sweep huỷ đơn quá hạn.
 
 **payment-service** — *HTTP-only producer*, **stateless** (không DB). Logic VNPay thủ tục trong `VnpayService`:
 ký HMAC-SHA512 trên query đã sort, so sánh chữ ký bằng `timingSafeEqual` (chống timing attack). 3 slice: tạo URL
@@ -738,7 +842,9 @@ CQRS chỉ có nhánh Command (không có QueryBus/read-model). Không domain/po
 **chat-service** — hybrid, **pure consumer** (không phát event). Vòng đời hội thoại *hoàn toàn event-driven*:
 `delivery.assigned` → upsert 2 hội thoại `(orderId, kind)`; `order.closed` → `updateMany` đóng. Idempotency **theo cấu trúc**
 (`@@unique([orderId,kind])` + updateMany). *Không* có browser route tạo hội thoại. Handler phụ thuộc trực tiếp
-`PrismaService` (không port). Phân quyền theo participant-id (restaurant là role-gated, chưa owner-scoped).
+`PrismaService` (không port). **Phân quyền theo tài nguyên:** `ChatActor {userId, roles, restaurantId}` + `isOwningRestaurant`
+yêu cầu `x-restaurant-id === conversation.restaurantId` (không còn role-gated thô); khách/tài xế theo participant-id.
+Manual ACK + DLQ/retry như mọi consumer.
 
 **user-profile-service** — hybrid, **read-model projection xuyên service** (CQRS read-side). Consume `order.created` +
 `order.status.changed`, dựng `UserOrderSnapshot` denormalized + `UserProfile`; stats tính on-read bằng `groupBy/aggregate`.
@@ -823,7 +929,7 @@ Frontend cũng theo **feature slice** (không tách `pages/`/`containers/` toàn
 apps/web/src/features/
 ├── auth/        # LoginScreen, AuthCallbackPage, useTokenAutoRefresh (slice-local hook)
 ├── customer/    # RestaurantList, Menu, Cart, Orders, OrderDetail
-├── restaurant/  # Dashboard, MenuManager, IncomingOrders, shared.tsx (useRestaurants)
+├── restaurant/  # Dashboard, MenuManager, IncomingOrders, shared.tsx (useOwnRestaurant — khoá theo restaurant_id của token)
 ├── shipper/     # AvailableDeliveries, ActiveDeliveries, shared.tsx
 ├── chat/        # ChatPage (dùng chung 3 vai trò)
 ├── admin/  system/  settings/
@@ -854,25 +960,32 @@ lát cắt dọc *thật* ở mức tính năng/màn hình, nhưng các mối qu
   ("the event is the only coupling").
 - **DDD + CQRS + VSA được áp dụng nhất quán** ở các service stateful (đặc biệt restaurant/cart/order).
 - **An toàn dữ liệu tiền tệ:** số nguyên minor-unit, tổng tiền do server tính + đối chiếu, giá lấy authoritative qua ACL.
-- **Tính tin cậy messaging cơ bản tốt:** manual ACK (at-least-once), idempotency `ProcessedEvent`/cấu trúc, phân loại
-  transient/poison, queue durable + message persistent, publish có timeout.
-- **An ninh edge chắc:** single gateway, trust boundary strip-then-inject, JWKS + alg pinning, PKCE S256, HMAC timing-safe
-  cho VNPay, `x-internal-api-key` cho lệnh tạo payment nội bộ.
+- **Tính tin cậy messaging mạnh:** Transactional Outbox (order + restaurant), Publisher Confirms ở mọi producer, DLQ +
+  retry-backoff (10s/30s/120s) cho mọi consumer, manual ACK (at-least-once), idempotency `ProcessedEvent`/cấu trúc/guard,
+  queue durable + message persistent.
+- **Saga choreography có bồi hoàn:** sweep tự huỷ đơn quá hạn + lan truyền `order.closed`; optimistic `version` chống race.
+- **Phân quyền theo tài nguyên (không chỉ vai trò):** claim `restaurant_id` → `x-restaurant-id`; mỗi nhà hàng có tài
+  khoản vận hành riêng, chỉ xem/sửa được đơn + menu của chính mình; tài xế chỉ thao tác đơn được phân công.
+- **An ninh edge chắc:** single gateway, trust boundary strip-then-inject (gồm `x-restaurant-id`), JWKS + alg pinning,
+  PKCE S256, HMAC timing-safe cho VNPay, `x-internal-api-key` cho lệnh tạo payment nội bộ.
 
 ### 8.2 Hạn chế đã biết (cơ hội hardening)
 
 | Hạng mục | Hiện trạng | Khắc phục đề xuất |
 | --- | --- | --- |
-| **Transactional Outbox** | ✅ Đã có ở order + restaurant (bảng `OutboxMessage` + `OutboxRelay`) | — đã hiện thực 2026-06-26 |
-| **Publisher Confirms** | ✅ Đã bật qua `RabbitGateway` (kênh confirm) cho mọi producer | — |
-| **DLQ / retry-backoff** | ✅ Đã có `<queue>.dlq` + `<queue>.retry.<ttl>ms` (10s/30s/120s) + giới hạn lượt | — |
-| **Saga compensation** | ✅ Đã có sweep tự huỷ đơn VNPay kẹt PENDING > 10 phút (phát status.changed + order.closed) | — |
-| **Order aggregate split-brain** | ✅ Đã gộp shipper/handoff + cột `version` (optimistic) vào aggregate; bỏ raw `updateMany` | — |
-| **Phân quyền tài nguyên** | ✅ Đã có per-order ownership qua `x-restaurant-id` + assigned shipper | Roster shipper bền vững (chưa có) |
-| **`MenuItemUpdatedEvent`** | ✅ Đã nối dây restaurant (producer, outbox) → cart (consumer hybrid) | — |
-| **Hợp đồng tên hàng đợi** | ⚠ Envelope + tên DLQ/retry + backoff nay ở `shared-messaging`; tên queue chính vẫn theo env; `web` vẫn tự mirror | Tập trung nốt tên queue chính + EVENT_PATTERNS |
+| **Transactional Outbox** | ✅ order + restaurant (`OutboxMessage` + `OutboxRelay`, confirm) | — |
+| **Publisher Confirms** | ✅ mọi producer qua `RabbitGateway` (kênh confirm) | — |
+| **DLQ / retry-backoff** | ✅ `<queue>.dlq` + `<queue>.retry.<ttl>ms` (10s/30s/120s) + giới hạn 5 lượt | — |
+| **Saga compensation** | ✅ sweep tự huỷ đơn kẹt PENDING > 10 phút (phát status.changed + order.closed) | — |
+| **Order aggregate split-brain** | ✅ shipper/handoff + cột `version` (optimistic) trong aggregate; bỏ raw `updateMany` | — |
+| **Phân quyền tài nguyên** | ✅ **Hoàn chỉnh:** mỗi nhà hàng 1 tài khoản (claim `restaurant_id`); ownership bắt buộc trên bảng đơn + cập nhật đơn + ghi menu; tài xế theo phân công | Roster shipper bền vững (vẫn chưa có) |
+| **`MenuItemUpdatedEvent`** | ✅ restaurant (producer, outbox) → cart (consumer hybrid) | — |
+| **Hợp đồng tên hàng đợi** | ✅ `QUEUE_NAMES` + `ALL_QUEUE_NAMES` + `topologyFor()` trong `shared-messaging`; mọi service lấy default từ đó | FE `web/constants.ts` vẫn tự mirror tên queue (cosmetic) |
+| **VNPay hoàn tất** | ✅ IPN (prod) **+** URL return verify-chữ-ký → publish idempotent (chạy được cả localhost); FE hiện "Đã thanh toán" | — |
+| **Phiên đăng nhập / token** | ✅ realm đặt lifespan rộng (access 900s, SSO idle 3600s); bỏ logout-hop gây kẹt đăng nhập lại | — |
 | **Realtime chat** | ❌ Đang polling (5s/3s), chưa WebSocket/SSE | Bổ sung WebSocket/SSE + unread counts |
 | **Kiểm thử** | ❌ Chưa có test tự động; `lint` = `tsc --noEmit` | Bổ sung unit/integration test |
+| **Dashboard hệ thống (FE)** | ⚠ Topology FE chưa vẽ `menu_item_updated_queue` + các queue DLQ/retry | Bổ sung hiển thị (cosmetic) |
 
 ---
 
@@ -881,25 +994,34 @@ lát cắt dọc *thật* ở mức tính năng/màn hình, nhưng các mối qu
 
 ---
 
-## Phụ lục — Kiểm chứng runtime đợt 2026-06-26
+## Phụ lục — Kiểm chứng runtime (2026-06-26)
 
-Dựng toàn bộ stack (`docker compose up -d --build`, 14 container đều `healthy`,
-7 endpoint `/health` trả 200) và chạy thử trực tiếp các luồng mới:
+Dựng lại toàn bộ stack từ đầu (`docker compose down -v && docker compose up -d
+--build`; 13 service `healthy` + Keycloak `up`) và chạy thử trực tiếp. **Đợt 2
+dùng token Keycloak THẬT** (bật tạm `directAccessGrants` để lấy token headless,
+đã hoàn nguyên sau khi test) — không chỉ token dev.
 
-- **Topology broker:** RabbitMQ có đủ 5 hàng đợi chính + mỗi cái kèm `.dlq` và 3
-  hàng `.retry.{10000,30000,120000}ms` (tổng 25 queue). Bảng `OutboxMessage` tồn
-  tại ở `order_db` + `restaurant_db`; cột `Order.version` đã có. Relay + sweep
-  worker khởi động, không lỗi.
-- **Outbox + read-model (COD):** thêm món → checkout COD → `Order` tạo ở trạng
-  thái `COOKING`; hàng `OutboxMessage(order.created)` chuyển `PENDING → PUBLISHED`;
-  `user-profile-service` dựng được snapshot đơn. Toàn chuỗi xác nhận hoạt động.
-- **`menu.item.updated` → giỏ hàng:** đổi giá 55000→60000 ở restaurant-service →
-  `OutboxMessage(menu.item.updated)` PUBLISHED → giá trong giỏ tự cập nhật 60000;
-  đặt món `unavailable` → dòng món bị gỡ khỏi giỏ (giỏ rỗng). Đã khôi phục seed.
-- **Quyền sở hữu (qua gateway, token dev mang `restaurant_id`):** nhà hàng KHÔNG
-  sở hữu đơn → `403`; nhà hàng sở hữu → `200` và đơn chuyển `CANCELLED`, kéo theo
-  `order.status.changed` + `order.closed` PUBLISHED, snapshot read-model lật sang
-  `CANCELLED` (bồi hoàn lan truyền).
-- **Không có lỗi ngầm:** cả 5 DLQ đều rỗng sau các luồng trên; không có
-  `ERROR/Exception` trong log của bất kỳ service nào. Dữ liệu smoke-test đã được
-  dọn, seed giữ nguyên.
+**Hạ tầng & messaging (đợt 1, vẫn xanh):**
+- **Topology broker:** 5 hàng đợi chính + mỗi cái kèm `.dlq` và 3 hàng
+  `.retry.{10000,30000,120000}ms` = **25 queue**. Bảng `OutboxMessage` ở
+  `order_db` (9 rows) + `restaurant_db`; cột `Order.version` có. Relay + sweep
+  khởi động, **0 dòng `ERROR/Exception`** trong log của cả 7 service.
+- **Outbox + read-model (COD):** checkout COD → `Order` `COOKING`;
+  `OutboxMessage(order.created)` `PENDING → PUBLISHED`; user-profile dựng snapshot.
+- **`menu.item.updated` → giỏ:** đổi giá / đặt món hết hàng → giỏ tự cập nhật giá
+  / gỡ món. Đã khôi phục seed.
+
+**Sửa lỗi vận hành (đợt 2, token Keycloak thật):**
+- **Claim & lifespan:** `pho1979 → restaurant_id=d1beac85…`, `pizzaforno →
+  dd29e2ba…`, `buncha → 355ecaf8…` (đúng từng nhà hàng); `accessToken` lifespan =
+  **900s** (đã áp dụng); `lan` (khách) không có `restaurant_id`.
+- **Ownership bảng đơn:** `pho1979` xem bảng Pho 1979 → `200`; xem bảng Pizza Forno
+  → `403`; `pizzaforno` xem bảng Pizza Forno → `200`.
+- **Ownership ghi menu:** `pho1979` sửa giá món Pho 1979 → `204`; `pizzaforno` sửa
+  giá món Pho 1979 → `403`.
+- **Xác nhận/huỷ đơn (lỗi 403 đã sửa):** tạo đơn COD ở Pho 1979 (khách `lan`) →
+  `pizzaforno` huỷ → `403`; `pho1979` (chủ đơn) huỷ → `200 CANCELLED`.
+- **VNPay return reconcile:** tạo đơn VNPAY (`PENDING`) → gọi URL return có chữ ký
+  hợp lệ → `302` `?paymentStatus=success` và đơn lật `PENDING → COOKING` (hoàn tất
+  trên localhost dù không có IPN); chữ ký sai → `paymentStatus=invalid`, không lật.
+- **Không có lỗi ngầm:** 5 DLQ đều rỗng sau các luồng; dữ liệu smoke-test đã dọn.

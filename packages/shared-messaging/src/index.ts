@@ -30,6 +30,56 @@ export function rmqEnvelope(pattern: string, data: unknown): RmqEnvelope {
   return { pattern, data };
 }
 
+// ── Queue-name contract ──────────────────────────────────────────────────────
+
+/**
+ * Canonical queue-name contract — the single source of truth for every business
+ * queue in the system, and a one-line statement of the producer → consumer flow
+ * each one carries.
+ *
+ * Each service still reads its queue name from an env var (so a deployment can
+ * rename or namespace queues), but these are the DEFAULT names every producer
+ * and consumer must agree on. The dead-letter / delayed-retry queues are NOT
+ * listed separately: they are DERIVED from each main queue via `dlqName()` and
+ * `retryQueuesFor()`, so the contract stays small and there is exactly one place
+ * to add a new queue.
+ */
+export const QUEUE_NAMES = {
+  /** cart-service → order-service: a checked-out cart becomes an order. */
+  CART_CHECKOUT: 'cart_checkout_queue',
+  /** payment-service → order-service: a VNPay payment was confirmed (IPN/return). */
+  PAYMENT_COMPLETED: 'payment_completed_queue',
+  /** restaurant-service → cart-service: a menu item's price/availability changed. */
+  MENU_ITEM_UPDATED: 'menu_item_updated_queue',
+  /** order-service → chat-service: order lifecycle drives conversation creation. */
+  CHAT_LIFECYCLE: 'chat_lifecycle_queue',
+  /** order-service → user-profile-service: order snapshot for profile stats. */
+  USER_PROFILE: 'user_profile_queue',
+} as const;
+
+/** A canonical business-queue name from the contract above. */
+export type QueueName = (typeof QUEUE_NAMES)[keyof typeof QUEUE_NAMES];
+
+/** Every business (main) queue name. DLQ/retry queues are derived from these. */
+export const ALL_QUEUE_NAMES: readonly string[] = Object.values(QUEUE_NAMES);
+
+/**
+ * The full physical topology one main queue expands into: the queue itself, its
+ * dead-letter queue, and its delayed-retry queues. Handy for declaring or
+ * auditing the broker topology from the contract.
+ */
+export function topologyFor(queue: string): {
+  main: string;
+  dlq: string;
+  retries: string[];
+} {
+  return {
+    main: queue,
+    dlq: dlqName(queue),
+    retries: retryQueuesFor(queue).map((r) => r.name),
+  };
+}
+
 /**
  * A row to be appended to a service's Outbox table IN THE SAME DB transaction as
  * the business change. A background relay later publishes it with publisher

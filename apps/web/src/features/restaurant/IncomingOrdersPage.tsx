@@ -22,7 +22,7 @@ import { formatVnd } from '@/lib/money';
 import { ChatConversationKind, OrderStatus, type AdminOrderView } from '@/lib/types';
 import { isApiError } from '@/services/context';
 import { useStore } from '@/store/useStore';
-import { RestaurantSelect, useRestaurants } from './shared';
+import { useOwnRestaurant } from './shared';
 
 const POLL_MS = 5000;
 
@@ -43,8 +43,7 @@ export function IncomingOrdersPage() {
   const toast = useStore((s) => s.toast);
   const navigate = useNavigate();
 
-  const { restaurants, loading: loadingList, selectedRestaurantId, setSelectedRestaurant } =
-    useRestaurants();
+  const { restaurantId, loading: loadingList } = useOwnRestaurant();
 
   const [orders, setOrders] = useState<AdminOrderView[]>([]);
   const [loading, setLoading] = useState(false);
@@ -64,13 +63,13 @@ export function IncomingOrdersPage() {
   // Silent reload used by polling (no spinner flicker).
   const refresh = useCallback(
     async (showSpinner: boolean) => {
-      if (!selectedRestaurantId) {
+      if (!restaurantId) {
         setOrders([]);
         return;
       }
       if (showSpinner) setLoading(true);
       try {
-        const data = await client.listOrdersByRestaurant(selectedRestaurantId);
+        const data = await client.listOrdersByRestaurant(restaurantId);
         if (aliveRef.current) setOrders(data);
       } catch (e) {
         if (showSpinner) {
@@ -81,7 +80,7 @@ export function IncomingOrdersPage() {
         if (showSpinner && aliveRef.current) setLoading(false);
       }
     },
-    [client, selectedRestaurantId, toast],
+    [client, restaurantId, toast],
   );
 
   // Keep a stable ref so the polling interval always calls the latest closure.
@@ -93,12 +92,12 @@ export function IncomingOrdersPage() {
   }, [refresh]);
 
   useEffect(() => {
-    if (!selectedRestaurantId) return;
+    if (!restaurantId) return;
     const id = window.setInterval(() => {
       void refreshRef.current(false);
     }, POLL_MS);
     return () => window.clearInterval(id);
-  }, [selectedRestaurantId]);
+  }, [restaurantId]);
 
   const grouped = useMemo(() => {
     const g: Record<OrderStatus, AdminOrderView[]> = {
@@ -171,22 +170,15 @@ export function IncomingOrdersPage() {
         icon={<Inbox className="h-5 w-5" />}
         title="Đơn đến"
         subtitle="Xử lý đơn theo trạng thái. Tự động làm mới mỗi 5 giây."
-        actions={
-          <RestaurantSelect
-            restaurants={restaurants}
-            value={selectedRestaurantId}
-            onChange={setSelectedRestaurant}
-          />
-        }
       />
 
       {loadingList ? (
         <LoadingBlock label="Đang tải nhà hàng…" />
-      ) : restaurants.length === 0 ? (
+      ) : !restaurantId ? (
         <EmptyState
           icon={<Inbox className="h-10 w-10" />}
-          title="Chưa có nhà hàng nào"
-          description="Tạo nhà hàng ở trang Tổng quan để bắt đầu nhận đơn."
+          title="Tài khoản chưa gắn nhà hàng"
+          description="Tài khoản nhà hàng này chưa được gán nhà hàng nào. Liên hệ quản trị viên."
         />
       ) : (
         <>

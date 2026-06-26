@@ -6,6 +6,7 @@ import {
   EVENT_PATTERNS,
   type MenuItemUpdatedEvent,
 } from '@food-delivery/shared-events';
+import { QUEUE_NAMES } from '@food-delivery/shared-messaging';
 import { consumeWithRetry } from '../../../common/messaging/consume-with-retry';
 import { isTransientCartError } from '../../../common/messaging/transient-error';
 import { RabbitGateway } from '../../../infrastructure/messaging/rabbit.gateway';
@@ -27,7 +28,7 @@ export class ApplyMenuItemUpdateController {
   ) {
     this.queue = config.get<string>(
       'RABBITMQ_MENU_ITEM_UPDATED_QUEUE',
-      'menu_item_updated_queue',
+      QUEUE_NAMES.MENU_ITEM_UPDATED,
     );
   }
 

@@ -6,6 +6,7 @@ import {
   type CartCheckoutEvent,
   EVENT_PATTERNS,
 } from '@food-delivery/shared-events';
+import { QUEUE_NAMES } from '@food-delivery/shared-messaging';
 import { consumeWithRetry } from '../../../common/messaging/consume-with-retry';
 import { isTransientDbError } from '../../../common/messaging/transient-error';
 import { RabbitGateway } from '../../../infrastructure/messaging/rabbit.gateway';
@@ -32,7 +33,7 @@ export class ProcessCheckoutController {
   ) {
     this.queue = config.get<string>(
       'RABBITMQ_CART_CHECKOUT_QUEUE',
-      'cart_checkout_queue',
+      QUEUE_NAMES.CART_CHECKOUT,
     );
   }
 
