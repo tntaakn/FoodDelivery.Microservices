@@ -32,7 +32,8 @@ export interface OrderProps {
  * terminal (no outgoing transitions). Re-applying the current status is a no-op.
  */
 const ALLOWED_TRANSITIONS: Record<OrderStatus, readonly OrderStatus[]> = {
-  [OrderStatus.PENDING]: [OrderStatus.COOKING, OrderStatus.CANCELLED],
+  [OrderStatus.PENDING]: [OrderStatus.CONFIRMING, OrderStatus.CANCELLED],
+  [OrderStatus.CONFIRMING]: [OrderStatus.COOKING, OrderStatus.CANCELLED],
   [OrderStatus.COOKING]: [OrderStatus.DELIVERING, OrderStatus.CANCELLED],
   [OrderStatus.DELIVERING]: [OrderStatus.COMPLETED, OrderStatus.CANCELLED],
   [OrderStatus.COMPLETED]: [],
@@ -138,6 +139,21 @@ export class Order {
       );
     }
     this.props.status = next;
+  }
+
+  /**
+   * The restaurant accepts the order: CONFIRMING → COOKING ("đang chuẩn bị").
+   * This is the explicit acceptance gate added so a paid/placed order does not
+   * start being prepared until the restaurant confirms it. WHO may call this is
+   * enforced at the application edge (owning restaurant / admin only).
+   */
+  confirmByRestaurant(): void {
+    if (this.props.status !== OrderStatus.CONFIRMING) {
+      throw new IllegalStateTransitionError(
+        'Chỉ xác nhận đơn đang chờ nhà hàng xác nhận.',
+      );
+    }
+    this.props.status = OrderStatus.COOKING;
   }
 
   /** Compensating transaction: cancel a non-terminal order (e.g. VNPay timeout). */

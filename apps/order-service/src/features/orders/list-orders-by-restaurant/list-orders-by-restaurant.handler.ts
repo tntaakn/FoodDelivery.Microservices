@@ -1,5 +1,6 @@
 import { type IQueryHandler, QueryHandler } from '@nestjs/cqrs';
 import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
+import { ORDER_BOARD_LIMIT } from '../order-board.constants';
 import {
   type AdminOrderView,
   orderBoardSelect,
@@ -18,6 +19,7 @@ export class ListOrdersByRestaurantHandler
       where: { restaurantId: query.restaurantId },
       select: orderBoardSelect,
       orderBy: { createdAt: 'desc' },
+      take: ORDER_BOARD_LIMIT,
     });
     return rows.map(toAdminOrderView);
   }

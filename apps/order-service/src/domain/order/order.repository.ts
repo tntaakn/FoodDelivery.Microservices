@@ -49,4 +49,11 @@ export abstract class OrderRepository {
    * sweep). Bounded by `limit` so a backlog is drained in batches.
    */
   abstract findPendingPaymentsOlderThan(cutoff: Date, limit: number): Promise<Order[]>;
+
+  /**
+   * Load orders left `CONFIRMING` (placed/paid but never accepted by the
+   * restaurant) older than `cutoff` — the unconfirmed-order timeout sweep.
+   * Bounded by `limit` so a backlog is drained in batches.
+   */
+  abstract findUnconfirmedOrdersOlderThan(cutoff: Date, limit: number): Promise<Order[]>;
 }

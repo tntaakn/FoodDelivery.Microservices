@@ -106,8 +106,8 @@ export class ApiClient {
   listOrdersByRestaurant(restaurantId: string): Promise<AdminOrderView[]> {
     return this.real.listOrdersByRestaurant(restaurantId);
   }
-  listDeliveries(): Promise<AdminOrderView[]> {
-    return this.real.listDeliveries();
+  listDeliveries(scope: 'available' | 'mine' = 'available'): Promise<AdminOrderView[]> {
+    return this.real.listDeliveries(scope);
   }
   async assignDelivery(orderId: string): Promise<void> {
     const user = this.requireUser();

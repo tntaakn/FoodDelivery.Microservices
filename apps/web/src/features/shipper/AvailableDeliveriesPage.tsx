@@ -13,11 +13,11 @@ const POLL_MS = 5000;
 
 export function AvailableDeliveriesPage() {
   const client = useStore((s) => s.client);
-  const auth = useStore((s) => s.auth);
   const toast = useStore((s) => s.toast);
   const navigate = useNavigate();
 
   const [orders, setOrders] = useState<AdminOrderView[]>([]);
+  const [myActiveCount, setMyActiveCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [accepting, setAccepting] = useState<string | null>(null);
   const aliveRef = useRef(true);
@@ -26,8 +26,16 @@ export function AvailableDeliveriesPage() {
     async (showSpinner = false) => {
       if (showSpinner) setLoading(true);
       try {
-        const data = await client.listDeliveries();
-        if (aliveRef.current) setOrders(data);
+        // Two bounded, server-filtered queries: available orders to claim, plus a
+        // count of the orders already assigned to me (for the header stat).
+        const [available, mine] = await Promise.all([
+          client.listDeliveries('available'),
+          client.listDeliveries('mine'),
+        ]);
+        if (aliveRef.current) {
+          setOrders(available);
+          setMyActiveCount(mine.length);
+        }
       } catch (e) {
         // Only surface errors on the foreground (spinner) load; silent polls
         // must not spam toasts every 5s.
@@ -52,19 +60,11 @@ export function AvailableDeliveriesPage() {
     };
   }, [load]);
 
+  // The server already scopes this to unassigned COOKING orders; keep a defensive
+  // client filter so a stale row never slips onto the available board.
   const available = useMemo(
     () => orders.filter((o) => o.status === 'COOKING' && o.assignedShipperId == null),
     [orders],
-  );
-
-  const myActiveCount = useMemo(
-    () =>
-      orders.filter(
-        (o) =>
-          (o.status === 'COOKING' || o.status === 'DELIVERING') &&
-          o.assignedShipperId === auth?.sub,
-      ).length,
-    [orders, auth],
   );
 
   async function accept(orderId: string) {

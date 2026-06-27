@@ -133,6 +133,7 @@ export async function buildUserOrderStats(
     totalOrders: statusCounts.reduce((sum, row) => sum + row._count._all, 0),
     activeOrders:
       (counts.get(PrismaOrderStatus.PENDING) ?? 0) +
+      (counts.get(PrismaOrderStatus.CONFIRMING) ?? 0) +
       (counts.get(PrismaOrderStatus.COOKING) ?? 0) +
       (counts.get(PrismaOrderStatus.DELIVERING) ?? 0),
     completedOrders: completedMoney._count._all,

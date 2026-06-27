@@ -24,27 +24,33 @@ export interface StatusMeta {
 
 export const STATUS_META: Record<OrderStatus, StatusMeta> = {
   PENDING: {
-    label: 'Chờ xác nhận',
-    tone: 'amber',
+    label: 'Chờ thanh toán',
+    tone: 'slate',
     step: 0,
-    description: 'Đơn vừa tạo, chờ nhà hàng xác nhận.',
+    description: 'Đơn VNPay vừa tạo, đang chờ thanh toán.',
+  },
+  CONFIRMING: {
+    label: 'Chờ nhà hàng xác nhận',
+    tone: 'amber',
+    step: 1,
+    description: 'Đơn đã đặt/thanh toán, đang chờ nhà hàng xác nhận.',
   },
   COOKING: {
     label: 'Đang chuẩn bị',
     tone: 'orange',
-    step: 1,
+    step: 2,
     description: 'Nhà hàng đã nhận và đang chuẩn bị món.',
   },
   DELIVERING: {
     label: 'Đang giao',
     tone: 'sky',
-    step: 2,
+    step: 3,
     description: 'Tài xế đã lấy hàng và đang trên đường giao.',
   },
   COMPLETED: {
     label: 'Hoàn tất',
     tone: 'emerald',
-    step: 3,
+    step: 4,
     description: 'Đơn đã giao thành công.',
   },
   CANCELLED: {
@@ -58,6 +64,7 @@ export const STATUS_META: Record<OrderStatus, StatusMeta> = {
 /** The happy-path order of statuses, for steppers/progress. */
 export const STATUS_FLOW: OrderStatus[] = [
   OrderStatus.PENDING,
+  OrderStatus.CONFIRMING,
   OrderStatus.COOKING,
   OrderStatus.DELIVERING,
   OrderStatus.COMPLETED,
@@ -65,12 +72,15 @@ export const STATUS_FLOW: OrderStatus[] = [
 
 /**
  * The backend state machine (order-service `Order.changeStatus`):
- * PENDING → COOKING → DELIVERING → COMPLETED; CANCELLED from any non-terminal.
- * COOKING means "đang chuẩn bị"; DELIVERING is reached only after both
- * restaurant handoff and shipper pickup confirmations are recorded.
+ * PENDING → CONFIRMING → COOKING → DELIVERING → COMPLETED; CANCELLED from any
+ * non-terminal. CONFIRMING means "chờ nhà hàng xác nhận" — the restaurant must
+ * accept the order before it starts being prepared; COOKING means "đang chuẩn
+ * bị"; DELIVERING is reached only after both restaurant handoff and shipper
+ * pickup confirmations are recorded.
  */
 export const ALL_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
-  PENDING: [OrderStatus.COOKING, OrderStatus.CANCELLED],
+  PENDING: [OrderStatus.CONFIRMING, OrderStatus.CANCELLED],
+  CONFIRMING: [OrderStatus.COOKING, OrderStatus.CANCELLED],
   COOKING: [OrderStatus.DELIVERING, OrderStatus.CANCELLED],
   DELIVERING: [OrderStatus.COMPLETED, OrderStatus.CANCELLED],
   COMPLETED: [],
@@ -80,18 +90,19 @@ export const ALL_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
 /**
  * Frontend-only role authorization for driving the state machine (the real backend
  * does NOT role-gate update-status yet — see CONTEXT.md follow-ups). This models
- * the intended hand-off: customer orders → restaurant confirms/prepares
- * (COOKING) → restaurant and shipper both confirm pickup (DELIVERING) →
- * shipper delivers (COMPLETED).
+ * the intended hand-off: customer orders → restaurant confirms the order
+ * (CONFIRMING → COOKING) → restaurant and shipper both confirm pickup
+ * (DELIVERING) → shipper delivers (COMPLETED).
  */
 export const ROLE_TRANSITIONS: Record<Role, Partial<Record<OrderStatus, OrderStatus[]>>> = {
   admin: {},
   customer: {
     PENDING: [OrderStatus.CANCELLED],
+    CONFIRMING: [OrderStatus.CANCELLED],
     COOKING: [OrderStatus.CANCELLED],
   },
   restaurant: {
-    PENDING: [OrderStatus.COOKING, OrderStatus.CANCELLED],
+    CONFIRMING: [OrderStatus.COOKING, OrderStatus.CANCELLED],
     COOKING: [OrderStatus.DELIVERING, OrderStatus.CANCELLED],
   },
   shipper: {
@@ -107,7 +118,7 @@ export function allowedTransitions(role: Role, from: OrderStatus): OrderStatus[]
 
 /** Human label for the action that performs a transition. */
 export const TRANSITION_LABEL: Partial<Record<OrderStatus, string>> = {
-  COOKING: 'Xác nhận & chuẩn bị',
+  COOKING: 'Xác nhận đơn',
   DELIVERING: 'Đã nhận hàng',
   COMPLETED: 'Đã giao xong',
   CANCELLED: 'Hủy đơn',
