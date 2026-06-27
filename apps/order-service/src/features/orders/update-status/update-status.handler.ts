@@ -58,6 +58,21 @@ export class UpdateStatusHandler
       return this.confirmDeliveryHandoff(order, actor);
     }
 
+    // Restaurant acceptance gate: moving an order out of CONFIRMING ("chờ nhà
+    // hàng xác nhận") into COOKING is the restaurant accepting it. Only the
+    // owning restaurant or an admin may do that — never the customer, even
+    // though they own the order.
+    if (
+      command.status === OrderStatus.COOKING &&
+      order.status === OrderStatus.CONFIRMING &&
+      !hasRole(actor, 'admin') &&
+      !isOwningRestaurant(order, actor)
+    ) {
+      throw new ForbiddenException(
+        'Chỉ nhà hàng sở hữu đơn hoặc admin mới xác nhận đơn.',
+      );
+    }
+
     const previousStatus = order.status;
     order.changeStatus(command.status); // no-op if same; 409 if illegal
 

@@ -115,6 +115,16 @@ export class PrismaOrderRepository extends OrderRepository {
     return rows.map((row) => OrderMapper.toDomain(row));
   }
 
+  async findUnconfirmedOrdersOlderThan(cutoff: Date, limit: number): Promise<Order[]> {
+    const rows = await this.prisma.order.findMany({
+      where: { status: 'CONFIRMING', createdAt: { lt: cutoff } },
+      include: { items: true },
+      orderBy: { createdAt: 'asc' },
+      take: limit,
+    });
+    return rows.map((row) => OrderMapper.toDomain(row));
+  }
+
   private async enqueueOutbox(
     tx: Prisma.TransactionClient,
     outbox: OutboxMessageInput[],

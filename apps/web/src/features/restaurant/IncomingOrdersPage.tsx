@@ -26,8 +26,10 @@ import { useOwnRestaurant } from './shared';
 
 const POLL_MS = 5000;
 
+// PENDING (chờ thanh toán VNPay) is intentionally not a tab: the restaurant has
+// nothing to do with an order until it is paid/placed and reaches CONFIRMING.
 const TAB_ORDER: OrderStatus[] = [
-  OrderStatus.PENDING,
+  OrderStatus.CONFIRMING,
   OrderStatus.COOKING,
   OrderStatus.DELIVERING,
   OrderStatus.COMPLETED,
@@ -47,7 +49,7 @@ export function IncomingOrdersPage() {
 
   const [orders, setOrders] = useState<AdminOrderView[]>([]);
   const [loading, setLoading] = useState(false);
-  const [activeTab, setActiveTab] = useState<OrderStatus>(OrderStatus.PENDING);
+  const [activeTab, setActiveTab] = useState<OrderStatus>(OrderStatus.CONFIRMING);
   // Track the exact (order, transition) in flight so only the clicked button spins.
   const [acting, setActing] = useState<{ id: string; next: OrderStatus } | null>(null);
   const [chatting, setChatting] = useState<string | null>(null);
@@ -102,6 +104,7 @@ export function IncomingOrdersPage() {
   const grouped = useMemo(() => {
     const g: Record<OrderStatus, AdminOrderView[]> = {
       PENDING: [],
+      CONFIRMING: [],
       COOKING: [],
       DELIVERING: [],
       COMPLETED: [],

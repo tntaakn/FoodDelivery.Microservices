@@ -272,6 +272,13 @@ services:
       OUTBOX_POLL_INTERVAL_MS: 2000
       ORDER_PAYMENT_TIMEOUT_MS: 600000
       ORDER_PAYMENT_SWEEP_INTERVAL_MS: 60000
+      # Restaurant-confirmation timeout: cancel orders left CONFIRMING (placed/paid
+      # but never accepted by the restaurant) after 15 min.
+      ORDER_CONFIRM_TIMEOUT_MS: 900000
+      ORDER_CONFIRM_SWEEP_INTERVAL_MS: 60000
+      # Max rows any board query (customer/restaurant/shipper) returns — caps DB
+      # load and UI volume against the large evaluation dataset.
+      ORDER_BOARD_LIMIT: 20
       PAYMENT_SERVICE_URL: http://payment-service:5004
       PAYMENT_INTERNAL_API_KEY: dev-only-payment-internal-key-2026
       PAYMENT_HTTP_TIMEOUT_MS: 5000

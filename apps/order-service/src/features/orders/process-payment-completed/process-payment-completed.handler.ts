@@ -40,12 +40,14 @@ export class ProcessPaymentCompletedHandler
     }
 
     const previousStatus = order.status;
-    order.changeStatus(OrderStatus.COOKING);
+    // Payment succeeded, but the order still needs the restaurant to accept it,
+    // so it moves to CONFIRMING (not COOKING). The restaurant confirm advances it.
+    order.changeStatus(OrderStatus.CONFIRMING);
     await this.orders.save(order, [
       this.outbox.orderStatusChanged(order, previousStatus),
     ]);
     this.logger.log(
-      `Đã xác nhận thanh toán ${event.provider} cho đơn ${order.id}; chuyển sang COOKING/preparing.`,
+      `Đã xác nhận thanh toán ${event.provider} cho đơn ${order.id}; chờ nhà hàng xác nhận (CONFIRMING).`,
     );
   }
 }

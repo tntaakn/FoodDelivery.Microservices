@@ -13,7 +13,8 @@ datasource db {
 }
 
 enum OrderStatus {
-  PENDING    // created from CartCheckoutEvent, awaiting restaurant acceptance
+  PENDING    // created; awaiting payment (VNPay) — COD never persists here
+  CONFIRMING // placed/paid; awaiting the restaurant to accept the order
   COOKING    // đang chuẩn bị
   DELIVERING // đang giao
   COMPLETED
@@ -57,8 +58,13 @@ model Order {
   @@index([restaurantId])
   @@index([status])
   @@index([assignedShipperId])
-  // The timeout sweep scans PENDING orders by age.
+  // The timeout sweeps scan PENDING / CONFIRMING orders by age.
   @@index([status, createdAt])
+  // Board queries are "newest-first, capped" per owner — composite indexes keep
+  // them index-only as the order table grows (the evaluation dataset is large).
+  @@index([customerId, createdAt])
+  @@index([restaurantId, createdAt])
+  @@index([assignedShipperId, createdAt])
 }
 
 model OrderItem {

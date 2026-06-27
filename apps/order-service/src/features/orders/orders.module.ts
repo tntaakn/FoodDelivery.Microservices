@@ -7,6 +7,8 @@ import { AssignDeliveryController } from './assign-delivery/assign-delivery.cont
 import { AssignDeliveryHandler } from './assign-delivery/assign-delivery.handler';
 import { ExpirePendingPaymentsHandler } from './expire-pending-payments/expire-pending-payments.handler';
 import { ExpirePendingPaymentsWorker } from './expire-pending-payments/expire-pending-payments.worker';
+import { ExpireUnconfirmedOrdersHandler } from './expire-unconfirmed-orders/expire-unconfirmed-orders.handler';
+import { ExpireUnconfirmedOrdersWorker } from './expire-unconfirmed-orders/expire-unconfirmed-orders.worker';
 import { GetOrderController } from './get-order/get-order.controller';
 import { GetOrderHandler } from './get-order/get-order.handler';
 import { GetOrdersController } from './get-orders/get-orders.controller';
@@ -27,6 +29,7 @@ import { UpdateStatusHandler } from './update-status/update-status.handler';
  *  - process-checkout          : RMQ consumer (CartCheckoutEvent → create Order)
  *  - process-payment-completed : RMQ consumer (PaymentCompletedEvent → COOKING)
  *  - expire-pending-payments   : background sweep — cancels VNPay orders stuck PENDING
+ *  - expire-unconfirmed-orders : background sweep — cancels orders stuck CONFIRMING
  *  - get-orders / get-order    : HTTP queries
  *  - list-orders-by-restaurant / list-deliveries : HTTP board queries
  *  - assign-delivery           : HTTP command — shipper claims an order
@@ -52,6 +55,8 @@ import { UpdateStatusHandler } from './update-status/update-status.handler';
     ProcessPaymentCompletedHandler,
     ExpirePendingPaymentsHandler,
     ExpirePendingPaymentsWorker,
+    ExpireUnconfirmedOrdersHandler,
+    ExpireUnconfirmedOrdersWorker,
     GetOrdersHandler,
     ListOrdersByRestaurantHandler,
     ListDeliveriesHandler,

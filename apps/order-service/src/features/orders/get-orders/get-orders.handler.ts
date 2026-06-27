@@ -1,6 +1,7 @@
 import { OrderStatus, PaymentMethod } from '@food-delivery/shared-types';
 import { type IQueryHandler, QueryHandler } from '@nestjs/cqrs';
 import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
+import { ORDER_BOARD_LIMIT } from '../order-board.constants';
 import { GetOrdersQuery } from './get-orders.query';
 
 /** Read model: an order summary for the customer's order list. */
@@ -42,6 +43,7 @@ export class GetOrdersHandler implements IQueryHandler<GetOrdersQuery, OrderSumm
         _count: { select: { items: true } },
       },
       orderBy: { createdAt: 'desc' },
+      take: ORDER_BOARD_LIMIT,
     });
 
     return rows.map((row) => ({

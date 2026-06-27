@@ -39,7 +39,7 @@ export function ActiveDeliveriesPage() {
     async (showSpinner = false) => {
       if (showSpinner) setLoading(true);
       try {
-        const data = await client.listDeliveries();
+        const data = await client.listDeliveries('mine');
         if (aliveRef.current) setOrders(data);
       } catch (e) {
         // Silent background polls must not spam toasts every 5s.

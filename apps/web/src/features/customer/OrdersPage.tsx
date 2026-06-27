@@ -23,7 +23,8 @@ type Filter = 'ALL' | OrderStatusT;
 
 const FILTERS: { key: Filter; label: string }[] = [
   { key: 'ALL', label: 'Tất cả' },
-  { key: OrderStatus.PENDING, label: 'Chờ xác nhận' },
+  { key: OrderStatus.PENDING, label: 'Chờ thanh toán' },
+  { key: OrderStatus.CONFIRMING, label: 'Chờ xác nhận' },
   { key: OrderStatus.COOKING, label: 'Đang chuẩn bị' },
   { key: OrderStatus.DELIVERING, label: 'Đang giao' },
   { key: OrderStatus.COMPLETED, label: 'Hoàn tất' },
@@ -58,6 +59,7 @@ export function OrdersPage() {
     const c: Record<Filter, number> = {
       ALL: orders.length,
       PENDING: 0,
+      CONFIRMING: 0,
       COOKING: 0,
       DELIVERING: 0,
       COMPLETED: 0,

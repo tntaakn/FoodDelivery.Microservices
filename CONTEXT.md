@@ -1,6 +1,6 @@
 # CONTEXT - FoodDelivery.Microservices
 
-Last updated: 2026-06-26
+Last updated: 2026-06-27
 
 This is the single source of truth for project context. The old `NOTE.md` and
 `description.md` files were merged here and removed. Do not recreate separate
@@ -494,6 +494,86 @@ The realm changed again (3 new accounts + token lifespans), so a one-time
 to re-import it. Seed restaurant UUIDs are fixed, so the `restaurant_id`
 attributes stay valid across resets.
 
+## 2026-06-27 Restaurant-confirmation step + board query limits (evaluation pass)
+
+Triggered by the `evaluation` branch: mock data was seeded into the platform
+databases for measurement, which exposed two problems — board queries returned
+unbounded result sets (the shipper "Đơn khả dụng" board showed 32,000+ orders and
+stalled the DB), and an order skipped restaurant acceptance. All 8 workspaces lint
+clean (`pnpm lint`) and the web app builds. Microservice boundaries unchanged.
+
+### 1. New lifecycle state: `CONFIRMING` (chờ nhà hàng xác nhận)
+
+A paid/placed order no longer jumps straight to `COOKING`. A new state sits
+between payment/placement and preparation:
+
+- Status flow is now `PENDING → CONFIRMING → COOKING → DELIVERING → COMPLETED`
+  (`CANCELLED` from any non-terminal).
+- `PENDING` now means **awaiting VNPay payment only**. A COD order is persisted
+  directly as `CONFIRMING` (it has no online payment step); a VNPay order stays
+  `PENDING` until `payment.completed`, then moves to `CONFIRMING` (not `COOKING`).
+- The restaurant **accepts** the order to advance `CONFIRMING → COOKING`. This is
+  the existing `PATCH /api/v1/orders/:id/status` with `status=COOKING`, but gated:
+  only the owning restaurant or admin may make that specific move (the customer,
+  though order owner, cannot self-accept). `Order.confirmByRestaurant()` expresses
+  the transition in the aggregate.
+- New domain transition table adds `CONFIRMING: [COOKING, CANCELLED]` and changes
+  `PENDING: [CONFIRMING, CANCELLED]`.
+- **Unconfirmed-order timeout sweep** (`expire-unconfirmed-orders` slice, mirrors
+  the VNPay sweep): a worker cancels orders left `CONFIRMING` longer than
+  `ORDER_CONFIRM_TIMEOUT_MS` (default 900000 = 15 min), emitting
+  `order.status.changed` + `order.closed` via the outbox. Concurrency-safe: a real
+  restaurant confirm racing the sweep wins the optimistic-version CAS.
+
+### 2. Bounded, server-side-filtered board queries
+
+Every board query is now "newest-first, capped" by `ORDER_BOARD_LIMIT` (env,
+default 20), instead of unbounded `findMany`:
+
+- Customer `GET /orders` and restaurant `GET /orders/restaurant/:id` add `take`.
+- Shipper `GET /orders/deliveries/active` now takes a `scope` query param and
+  filters **server-side** (it used to return EVERY `COOKING`/`DELIVERING` order in
+  the system — the 32,000-row bug):
+  - `scope=available` (default): unassigned `COOKING` orders only.
+  - `scope=mine`: orders assigned to the calling shipper (`x-user-id`),
+    `COOKING` + `DELIVERING`.
+  The shipper "Đơn khả dụng" page fetches both (`available` for the list, `mine`
+  for the "Tôi đang giao" count); the "Đơn của tôi" page fetches `mine`.
+- New composite indexes for the capped queries:
+  `Order(customerId, createdAt)`, `Order(restaurantId, createdAt)`,
+  `Order(assignedShipperId, createdAt)`.
+
+### 3. Migrations + env
+
+- order-service migration `20260627100000_add_confirming_status_and_board_indexes`:
+  `ALTER TYPE "OrderStatus" ADD VALUE 'CONFIRMING'` + the three composite indexes.
+- user-profile-service migration `20260627100000_add_confirming_status`: the order
+  snapshot read-model enum gains `CONFIRMING` (otherwise a `CONFIRMING` snapshot
+  write fails). Its `activeOrders` stat now counts `CONFIRMING` too.
+- New compose env on order-service: `ORDER_CONFIRM_TIMEOUT_MS=900000`,
+  `ORDER_CONFIRM_SWEEP_INTERVAL_MS=60000`, `ORDER_BOARD_LIMIT=20`.
+- These are additive Postgres enum/index migrations applied by each image's
+  `prisma migrate deploy` on boot. **No Keycloak realm change**, so NO
+  `docker compose down -v` is required — `docker compose up -d --build
+  order-service user-profile-service` is enough to apply them.
+
+### 4. Frontend
+
+- `OrderStatus` (web `lib/types.ts`) + state-machine constants gain `CONFIRMING`.
+  Labels: `PENDING` → "Chờ thanh toán", `CONFIRMING` → "Chờ nhà hàng xác nhận",
+  `COOKING` → "Đang chuẩn bị". Stepper flow is now 5 steps.
+- Restaurant "Đơn đến": default/primary tab is `CONFIRMING`; the confirm button
+  ("Xác nhận đơn") moves `CONFIRMING → COOKING`. `PENDING` (unpaid VNPay) is not a
+  tab (the restaurant has nothing to act on yet).
+- `client.listDeliveries(scope)` passes `?scope=available|mine`.
+
+### Verification status
+
+Verified: `pnpm lint` (all 8 workspaces) and `pnpm --filter @food-delivery/web
+build`. A live `docker compose up -d --build` migration + smoke run against the
+large `evaluation` dataset was NOT performed in this code pass — do it on the
+`evaluation` branch after merging, where the mock data lives.
+
 ## Backend Decisions
 
 ### API Gateway
@@ -573,14 +653,16 @@ attributes stay valid across resets.
 - Consumes `CartCheckoutEvent` from `cart_checkout_queue` with manual ACK.
 - Creates orders idempotently using both `ProcessedEvent(eventId)` and unique
   `Order.cartId` in one Prisma transaction.
-- Payment branch:
-  - `COD`: order is created and immediately advanced from `PENDING` to
-    `COOKING`. In the UI/business language, `COOKING` now means
-    "Đang chuẩn bị" rather than "Đang nấu".
+- Payment branch (as of 2026-06-27 both go through restaurant acceptance first):
+  - `COD`: order is created and advanced from `PENDING` to `CONFIRMING`
+    ("chờ nhà hàng xác nhận"). `COOKING` ("Đang chuẩn bị") is reached only after
+    the restaurant accepts the order.
   - `VNPAY`: order-service calls payment-service internally to create a VNPay
-    sandbox payment URL, stores it on the order, and keeps the order `PENDING`.
+    sandbox payment URL, stores it on the order, and keeps the order `PENDING`
+    (awaiting payment).
 - Consumes `PaymentCompletedEvent` from `payment_completed_queue`; when amount
-  matches the order total, a pending VNPay order moves to `COOKING`/preparing.
+  matches the order total, a pending VNPay order moves to `CONFIRMING` (then the
+  restaurant accepts it into `COOKING`).
 - Publishes compact profile read-model events to `user_profile_queue`:
   - `OrderCreatedEvent` (`order.created`) after a new order is persisted. The
     event includes the persisted initial status, payment method, delivery
@@ -608,8 +690,14 @@ attributes stay valid across resets.
 - When an order reaches `COMPLETED` or `CANCELLED`, order-service publishes
   `OrderClosedEvent` (`order.closed`) to `chat_lifecycle_queue`. chat-service
   consumes it and closes every conversation for that order.
-- Status flow: `PENDING -> COOKING/preparing -> DELIVERING -> COMPLETED`, and
-  `CANCELLED` from non-terminal states.
+- Status flow: `PENDING (awaiting VNPay payment) -> CONFIRMING (chờ nhà hàng xác
+  nhận) -> COOKING/preparing -> DELIVERING -> COMPLETED`, and `CANCELLED` from
+  non-terminal states. COD orders start at `CONFIRMING`; the restaurant accepts
+  `CONFIRMING -> COOKING` (owning restaurant / admin only). Orders left
+  `CONFIRMING` past `ORDER_CONFIRM_TIMEOUT_MS` are auto-cancelled by the
+  `expire-unconfirmed-orders` sweep. All board queries are capped at
+  `ORDER_BOARD_LIMIT` (default 20) and the shipper board is `scope`-filtered
+  server-side. See the 2026-06-27 section above.
 - The `COOKING -> DELIVERING` transition is guarded by a two-sided pickup
   handoff:
   - `restaurantHandoffConfirmedAt` is set when the restaurant clicks

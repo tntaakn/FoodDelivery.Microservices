@@ -1,6 +1,7 @@
-import { OrderStatus as PrismaOrderStatus } from '@prisma/client';
+import { OrderStatus as PrismaOrderStatus, Prisma } from '@prisma/client';
 import { type IQueryHandler, QueryHandler } from '@nestjs/cqrs';
 import { PrismaService } from '../../../infrastructure/prisma/prisma.service';
+import { ORDER_BOARD_LIMIT } from '../order-board.constants';
 import {
   type AdminOrderView,
   orderBoardSelect,
@@ -14,13 +15,25 @@ export class ListDeliveriesHandler
 {
   constructor(private readonly prisma: PrismaService) {}
 
-  async execute(): Promise<AdminOrderView[]> {
+  async execute(query: ListDeliveriesQuery): Promise<AdminOrderView[]> {
+    // Scope the query server-side so the board is always bounded. Previously this
+    // returned EVERY COOKING/DELIVERING order in the system (unfiltered, no take),
+    // which made the shipper board fetch tens of thousands of rows.
+    const where: Prisma.OrderWhereInput =
+      query.scope === 'mine'
+        ? {
+            assignedShipperId: query.shipperId,
+            status: {
+              in: [PrismaOrderStatus.COOKING, PrismaOrderStatus.DELIVERING],
+            },
+          }
+        : { status: PrismaOrderStatus.COOKING, assignedShipperId: null };
+
     const rows = await this.prisma.order.findMany({
-      where: {
-        status: { in: [PrismaOrderStatus.COOKING, PrismaOrderStatus.DELIVERING] },
-      },
+      where,
       select: orderBoardSelect,
       orderBy: { createdAt: 'desc' },
+      take: ORDER_BOARD_LIMIT,
     });
     return rows.map(toAdminOrderView);
   }

@@ -241,8 +241,8 @@ export class RealClient {
   listOrdersByRestaurant(restaurantId: string) {
     return this.request<AdminOrderView[]>({ method: 'GET', path: `/api/v1/orders/restaurant/${restaurantId}`, auth: true });
   }
-  listDeliveries() {
-    return this.request<AdminOrderView[]>({ method: 'GET', path: '/api/v1/orders/deliveries/active', auth: true });
+  listDeliveries(scope: 'available' | 'mine' = 'available') {
+    return this.request<AdminOrderView[]>({ method: 'GET', path: `/api/v1/orders/deliveries/active?scope=${scope}`, auth: true });
   }
   assignDelivery(orderId: string, shipperName: string) {
     return this.request<AdminOrderView>({ method: 'PATCH', path: `/api/v1/orders/${orderId}/assignment`, body: { shipperName }, auth: true });

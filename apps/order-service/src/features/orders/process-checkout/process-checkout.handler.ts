@@ -61,7 +61,10 @@ export class ProcessCheckoutHandler
     });
 
     if (paymentMethod === PaymentMethod.COD) {
-      order.changeStatus(OrderStatus.COOKING);
+      // COD has no online payment step, but it still needs the restaurant to
+      // accept it before preparation starts — so it goes to CONFIRMING, not
+      // straight to COOKING. The restaurant confirm advances it to COOKING.
+      order.changeStatus(OrderStatus.CONFIRMING);
     } else {
       const { paymentUrl } = await this.payments.createVnpayPayment({
         orderId: order.id,
